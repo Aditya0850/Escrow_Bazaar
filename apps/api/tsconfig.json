@@ -1,0 +1,20 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "baseUrl": ".",
+    "paths": {
+      "@escrow-pigeon/shared/*": ["../../packages/shared/src/*"],
+      "@escrow-pigeon/ui/*": ["../../packages/ui/src/*"],
+      "@escrow-pigeon/config/*": ["../../packages/config/*"]
+    },
+    "types": ["node", "vitest/globals"]
+  },
+  "include": ["src/**/*", "prisma/**/*"],
+  "references": [
+    { "path": "../../packages/shared" },
+    { "path": "../../packages/ui" },
+    { "path": "../../packages/config" }
+  ]
+}

@@ -1,0 +1,271 @@
+/**
+ * Fastify Server
+ * Main API server with tRPC endpoint, webhooks, and health checks
+ */
+
+import fastify from 'fastify';
+import { fastifyCookie } from '@fastify/cookie';
+import { fastifyCors } from '@fastify/cors';
+import { fastifyHelmet } from '@fastify/helmet';
+import { fastifyRateLimit } from '@fastify/rate-limit';
+import { fastifySensible } from '@fastify/sensible';
+import { fastifySwagger } from '@fastify/swagger';
+import { fastifySwaggerUi } from '@fastify/swagger-ui';
+import Stripe from 'stripe';
+import { createContext } from '../../shared/api/context';
+import { appRouter } from '../../shared/api/router';
+import { getConfig } from '../../config/schema';
+import { prisma } from '../../shared/infrastructure/database';
+import { disconnectPrisma } from '../../shared/infrastructure/database';
+import { disconnectRedis } from '../../shared/infrastructure/cache';
+import { lucia } from '../../modules/auth';
+import { paymentService } from '../../modules/payments';
+
+// ============================================================================
+// Server Creation
+// ============================================================================
+
+export async function createServer() {
+  const config = getConfig();
+
+  const server = fastify({
+    logger: config.nodeEnv === 'development' ? {
+      level: config.logLevel,
+      transport: {
+        target: 'pino-pretty',
+        options: { colorize: true },
+      },
+    } : { level: config.logLevel },
+    ajv: { customOptions: { strict: 'log' } },
+  });
+
+  // Initialize Stripe
+  const stripe = new Stripe(config.stripeSecretKey, {
+    apiVersion: '2024-12-18.acacia',
+    typescript: true,
+  });
+
+  // Attach Stripe to server for webhook access
+  (server as any).stripe = stripe;
+
+  // Plugins
+  await server.register(fastifySensible);
+
+  await server.register(fastifyCors, {
+    origin: config.appUrl,
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-API-Version'],
+  });
+
+  // Content Security Policy - strict for API
+  const cspDirectives: Record<string, string[]> = {
+    defaultSrc: ["'self'"],
+    scriptSrc: ["'self'"],
+    styleSrc: ["'self'"],
+    imgSrc: ["'self'", 'data:', 'https:'],
+    fontSrc: ["'self'"],
+    connectSrc: ["'self'"],
+    frameSrc: ["'none'"],
+    objectSrc: ["'none'"],
+    baseUri: ["'self'"],
+    formAction: ["'self'"],
+    frameAncestors: ["'none'"],
+  };
+
+  if (config.nodeEnv === 'development') {
+    cspDirectives.scriptSrc = ["'self'", "'unsafe-inline'", "'unsafe-eval'"];
+    cspDirectives.styleSrc = ["'self'", "'unsafe-inline'"];
+  }
+
+  await server.register(fastifyHelmet, {
+    contentSecurityPolicy: {
+      directives: cspDirectives,
+    },
+    hsts: { maxAge: 31536000, includeSubDomains: true, preload: true },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    crossOriginEmbedderPolicy: true,
+    crossOriginOpenerPolicy: { policy: 'same-origin' },
+    crossOriginResourcePolicy: { policy: 'same-origin' },
+    xssFilter: true,
+    noSniff: true,
+    hidePoweredBy: true,
+    dnsPrefetchControl: { allow: false },
+    expectCt: { maxAge: 86400, enforce: true },
+    originAgentCluster: true,
+  });
+
+  await server.register(fastifyCookie, {
+    secret: config.auth.secret,
+    parseOptions: {
+      httpOnly: true,
+      secure: config.auth.cookieSecure,
+      sameSite: 'lax',
+      domain: config.auth.cookieDomain,
+      path: '/',
+    },
+  });
+
+  // Default rate limit
+  await server.register(fastifyRateLimit, {
+    max: config.rateLimit.default.max,
+    timeWindow: config.rateLimit.default.windowMs,
+    hook: 'onRequest',
+    keyGenerator: (req) => req.ip,
+    errorMessage: 'Rate limit exceeded',
+    allowList: config.nodeEnv === 'development' ? ['127.0.0.1', '::1'] : [],
+  });
+
+  // Stricter rate limit for auth endpoints
+  await server.register(fastifyRateLimit, {
+    max: config.rateLimit.auth.max,
+    timeWindow: config.rateLimit.auth.windowMs,
+    hook: 'onRequest',
+    keyGenerator: (req) => `auth:${req.ip}`,
+    errorMessage: 'Too many auth attempts, please try again later',
+    match: (req) => req.url.startsWith('/api/trpc/auth.'),
+  });
+
+  // Stricter rate limit for payment endpoints
+  await server.register(fastifyRateLimit, {
+    max: config.rateLimit.payment.max,
+    timeWindow: config.rateLimit.payment.windowMs,
+    hook: 'onRequest',
+    keyGenerator: (req) => `payment:${req.ip}`,
+    errorMessage: 'Too many payment requests, please try again later',
+    match: (req) => req.url.startsWith('/api/trpc/payments.'),
+  });
+
+  await server.register(fastifySwagger, {
+    openapi: {
+      info: {
+        title: 'Escrow Pigeon API',
+        description: 'API for Escrow Pigeon - Secure escrow platform for digital services',
+        version: '0.1.0',
+      },
+      servers: [{ url: config.apiUrl, description: 'API Server' }],
+      components: {
+        securitySchemes: {
+          cookieAuth: { type: 'apiKey', in: 'cookie', name: config.auth.cookieName },
+        },
+      },
+    },
+  });
+
+  await server.register(fastifySwaggerUi, {
+    routePrefix: '/docs',
+    uiConfig: { docExpansion: 'list', deepLinking: true },
+  });
+
+  // ============================================================================
+  // tRPC Endpoint (placeholder)
+  // ============================================================================
+
+  server.all('/api/trpc/*', async (request, reply) => {
+    const headers = new Headers();
+    headers.set('Content-Type', 'application/json');
+    return reply.status(200).send({ message: 'tRPC endpoint - use @trpc/server/adapters/fastify' });
+  });
+
+  server.post('/api/trpc', async (request, reply) => {
+    const headers = new Headers();
+    headers.set('Content-Type', 'application/json');
+    return reply.status(200).send({ message: 'tRPC endpoint - use @trpc/server/adapters/fastify' });
+  });
+
+  // ============================================================================
+  // Webhook Endpoints
+  // ============================================================================
+
+  server.post('/api/webhooks/stripe', async (request, reply) => {
+    const signature = request.headers['stripe-signature'];
+    const config = getConfig();
+
+    if (!signature || !config.stripeWebhookSecret) {
+      return reply.status(400).send({ error: 'Missing stripe signature or webhook secret' });
+    }
+
+    let event;
+
+    try {
+      event = server.stripe.webhooks.constructEvent(
+        request.body,
+        signature,
+        config.stripeWebhookSecret
+      );
+    } catch (err: any) {
+      console.error('Webhook signature verification failed:', err.message);
+      return reply.status(400).send({ error: `Webhook Error: ${err.message}` });
+    }
+
+    try {
+      await paymentService.handleWebhook(event);
+      return reply.send({ received: true });
+    } catch (err: any) {
+      console.error('Webhook handler error:', err);
+      return reply.status(500).send({ error: 'Webhook handler failed' });
+    }
+  });
+
+  server.post('/api/webhooks/paypal', async () => ({ received: true }));
+
+  // ============================================================================
+  // Health Check
+  // ============================================================================
+
+  server.get('/health', async () => {
+    const dbHealthy = await prisma.$queryRaw`SELECT 1`.then(() => true).catch(() => false);
+    return { status: 'ok', timestamp: new Date().toISOString(), database: dbHealthy ? 'healthy' : 'unhealthy', version: '0.1.0' };
+  });
+
+  // ============================================================================
+  // Error Handling
+  // ============================================================================
+
+  server.setErrorHandler((error, request, reply) => {
+    const statusCode = error.statusCode || 500;
+    const message = statusCode === 500 ? 'Internal server error' : error.message;
+    console.error('Request error:', error);
+    return reply.status(statusCode).send({ error: { code: error.code || 'INTERNAL_ERROR', message } });
+  });
+
+  // ============================================================================
+  // Graceful Shutdown
+  // ============================================================================
+
+  const shutdown = async () => {
+    console.log('Shutting down...');
+    await disconnectPrisma();
+    await disconnectRedis();
+    await server.close();
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+
+  return server;
+}
+
+// ============================================================================
+// Start Server
+// ============================================================================
+
+async function start() {
+  try {
+    const server = await createServer();
+    const config = getConfig();
+    await server.listen({ port: config.port, host: '0.0.0.0' });
+    console.log(`Server running at ${config.apiUrl}`);
+    console.log(`API docs at ${config.apiUrl}/docs`);
+  } catch (error) {
+    console.error('Failed to start server:', error);
+    process.exit(1);
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  start();
+}
+
+export { createServer, start };
