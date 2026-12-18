@@ -1,0 +1,36 @@
+{
+  "name": "@escrow-pigeon/shared",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./value-objects": "./dist/shared/kernel/value-objects/index.js",
+    "./entities": "./dist/shared/kernel/entities/index.js",
+    "./events": "./dist/shared/kernel/events/index.js",
+    "./errors": "./dist/shared/kernel/errors/index.js",
+    "./utils": "./dist/shared/kernel/utils/index.js",
+    "./api": "./dist/shared/api/index.js"
+  },
+  "scripts": {
+    "build": "tsc --build && tsc-alias",
+    "dev": "tsc --build --watch",
+    "test": "vitest run --coverage",
+    "lint": "eslint src --ext .ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsc-alias": "^1.8.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0",
+    "@vitest/coverage-v8": "^2.1.0",
+    "eslint": "^9.0.0",
+    "@eslint/js": "^9.0.0",
+    "typescript-eslint": "^8.0.0"
+  }
+}
