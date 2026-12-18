@@ -1,0 +1,21 @@
+{
+  ".github/workflows/deploy-prototype.yml": {
+    "mtime": 1797585044.9168992,
+    "seen": 1797586376.9767017,
+    "ast_hash": "787a79efd8ee81453f0f78251668e6f2",
+    "semantic_hash": "787a79efd8ee81453f0f78251668e6f2"
+  },
+  "prototype/app.js": {
+    "mtime": 1797585044.9248857,
+    "seen": 1797586376.9770105,
+    "ast_hash": "3d4a1b29aeed517a890a47f43db809bf",
+    "semantic_hash": "3d4a1b29aeed517a890a47f43db809bf"
+  },
+  "prototype/styles.css": {
+    "mtime": 1797585044.9258828,
+    "seen": 1797586376.9771848,
+    "ast_hash": "174473829a008d977ff64ffb27dfffac",
+    "semantic_hash": "174473829a008d977ff64ffb27dfffac",
+    "ast_empty": true
+  }
+}
