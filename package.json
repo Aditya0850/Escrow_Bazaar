@@ -1,0 +1,31 @@
+{
+  "name": "escrow-pigeon",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Escrow Pigeon - Secure escrow platform for digital services",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently \"pnpm --filter @escrow-pigeon/api dev\" \"pnpm --filter @escrow-pigeon/web dev\"",
+    "build": "pnpm --filter @escrow-pigeon/api build && pnpm --filter @escrow-pigeon/web build",
+    "test": "pnpm --filter @escrow-pigeon/api test && pnpm --filter @escrow-pigeon/web test",
+    "lint": "pnpm --filter @escrow-pigeon/api lint && pnpm --filter @escrow-pigeon/web lint",
+    "typecheck": "pnpm --filter @escrow-pigeon/api typecheck && pnpm --filter @escrow-pigeon/web typecheck",
+    "db:generate": "pnpm --filter @escrow-pigeon/api db:generate",
+    "db:push": "pnpm --filter @escrow-pigeon/api db:push",
+    "db:migrate": "pnpm --filter @escrow-pigeon/api db:migrate",
+    "db:studio": "pnpm --filter @escrow-pigeon/api db:studio"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "concurrently": "^9.0.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "packageManager": "pnpm@9.12.0"
+}

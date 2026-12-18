@@ -1,0 +1,603 @@
+// Escrow Pigeon - Prisma Schema
+// Generated from DATABASE_DESIGN.md specifications
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../apps/api/src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum VerificationTier {
+  BASIC
+  VERIFIED
+  BUSINESS
+}
+
+enum KycStatus {
+  NONE
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum FeePayer {
+  BUYER
+  SELLER
+  SPLIT
+}
+
+enum DealState {
+  DRAFT
+  INVITED
+  ACCEPTED
+  PAYMENT_PENDING
+  PAYMENT_AUTHORIZED
+  IN_PROGRESS
+  DELIVERED
+  DISPUTED
+  RESOLVED
+  RELEASED
+  COMPLETED
+  CANCELLED
+  EXPIRED
+  REFUNDED
+}
+
+enum MilestoneState {
+  PENDING
+  IN_PROGRESS
+  DELIVERED
+  ACCEPTED
+  DISPUTED
+  COMPLETED
+}
+
+enum EvidenceParty {
+  BUYER
+  SELLER
+}
+
+enum PaymentProvider {
+  STRIPE
+  PAYPAL
+}
+
+enum PaymentState {
+  CREATED
+  AUTHORIZED
+  CAPTURED
+  HELD
+  RELEASED
+  SETTLED
+  FAILED
+  VOIDED
+  REFUNDED
+}
+
+enum PayoutState {
+  PENDING
+  SCHEDULED
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum LedgerEntryType {
+  PLATFORM_FEE
+  SELLER_PAYOUT
+  BUYER_REFUND
+  CHARGEBACK
+  ADJUSTMENT
+}
+
+enum DisputeReason {
+  NOT_DELIVERED
+  NOT_AS_DESCRIBED
+  INCOMPLETE
+  OTHER
+}
+
+enum DisputeState {
+  OPEN
+  EVIDENCE_PERIOD
+  UNDER_REVIEW
+  DECIDED
+  APPEAL_WINDOW
+  APPEALED
+  FINAL
+}
+
+enum DisputeDecision {
+  FULL_RELEASE
+  PARTIAL_RELEASE
+  FULL_REFUND
+  NO_ACTION
+}
+
+enum ListingState {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+  REJECTED
+  REMOVED
+}
+
+enum NotificationType {
+  DEAL_CREATED
+  AGREEMENT_ACCEPTED
+  PAYMENT_AUTHORIZED
+  DELIVERY_SUBMITTED
+  DISPUTE_OPENED
+  DISPUTE_DECIDED
+  PAYOUT_COMPLETED
+  REVIEW_RECEIVED
+  VERIFICATION_UPDATE
+  SYSTEM
+}
+
+// ============================================================================
+// CORE TABLES
+// ============================================================================
+
+model User {
+  id                   String            @id @default(uuid())
+  email                String            @unique @db.Citext
+  emailVerified        Boolean           @default(false)
+  passwordHash         String
+  displayName          String?
+  avatarUrl            String?
+  verificationTier     VerificationTier  @default(BASIC)
+  kycStatus            KycStatus         @default(NONE)
+  kycData              Json?             // Encrypted PII
+  mfaEnabled           Boolean           @default(false)
+  mfaSecret            String?           // Encrypted
+  locale               String            @default("en")
+  timezone             String            @default("UTC")
+  currency             String            @default("USD") @db.Char(3)
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+  deletedAt            DateTime?
+
+  dealsAsBuyer         Deal[]            @relation("DealBuyer")
+  dealsAsSeller        Deal[]            @relation("DealSeller")
+  listings             Listing[]
+  reviewsAsReviewer    Review[]          @relation("ReviewReviewer")
+  reviewsAsReviewee    Review[]          @relation("ReviewReviewee")
+  payouts              Payout[]
+  disputesOpened       Dispute[]         @relation("DisputeOpenedBy")
+  disputeEvidence      DisputeEvidence[]
+  notifications        Notification[]
+  sessions             Session[]
+  verificationRequests VerificationRequest[]
+
+  @@index([email], where: { deletedAt: null })
+  @@index([verificationTier])
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model VerificationRequest {
+  id              String      @id @default(uuid())
+  userId          String
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tier            VerificationTier
+  status          KycStatus   @default(PENDING)
+  documents       Json
+  reviewedBy      String?
+  reviewedAt      DateTime?
+  reviewNotes     String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@map("verification_requests")
+}
+
+// ============================================================================
+// DEALS
+// ============================================================================
+
+model Deal {
+  id                   String        @id @default(uuid())
+  buyerId              String
+  buyer                User          @relation("DealBuyer", fields: [buyerId], references: [id])
+  sellerId             String
+  seller               User          @relation("DealSeller", fields: [sellerId], references: [id])
+  listingId            String?
+  listing              Listing?      @relation(fields: [listingId], references: [id])
+  amountCents          BigInt        @db.BigInt
+  currency             String        @db.Char(3)
+  feePayer             FeePayer      @default(BUYER)
+  platformFeeCents     BigInt        @default(0) @db.BigInt
+  state                DealState     @default(DRAFT)
+  agreementVersion     Int           @default(1)
+  agreementHash        String        @db.Char(64)
+  maxHoldDays          Int           @default(90)
+  expiresAt            DateTime?
+  completedAt          DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  deletedAt            DateTime?
+
+  agreements           Agreement[]
+  milestones           Milestone[]
+  evidence             Evidence[]
+  payments             Payment[]
+  payouts              Payout[]
+  ledgerEntries        LedgerEntry[]
+  disputes             Dispute[]
+  timelineEvents       DealTimelineEvent[]
+
+  @@index([buyerId], where: { deletedAt: null })
+  @@index([sellerId], where: { deletedAt: null })
+  @@index([state], where: { deletedAt: null })
+  @@index([listingId], where: { listingId: { not: null } })
+  @@constraint("different_parties", check: "buyer_id <> seller_id")
+  @@map("deals")
+}
+
+model Agreement {
+  id                   String   @id @default(uuid())
+  dealId               String
+  deal                 Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  version              Int
+  contentHash          String   @db.Char(64)
+  contentJson          Json
+  buyerAccepted        Boolean  @default(false)
+  buyerAcceptedAt      DateTime?
+  sellerAccepted       Boolean  @default(false)
+  sellerAcceptedAt     DateTime?
+  createdAt            DateTime @default(now())
+
+  @@unique([dealId, version])
+  @@index([dealId])
+  @@map("agreements")
+}
+
+model Milestone {
+  id            String        @id @default(uuid())
+  dealId        String
+  deal          Deal          @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  sequence      Int
+  title         String
+  description   String?
+  amountCents   BigInt        @db.BigInt
+  dueAt         DateTime
+  state         MilestoneState @default(PENDING)
+  completedAt   DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  evidence      Evidence[]
+
+  @@unique([dealId, sequence])
+  @@index([dealId])
+  @@map("milestones")
+}
+
+model Evidence {
+  id            String        @id @default(uuid())
+  dealId        String
+  deal          Deal          @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  milestoneId   String?
+  milestone     Milestone?    @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  party         EvidenceParty
+  filesJson     Json          @default("[]")
+  text          String?
+  submittedAt   DateTime      @default(now())
+
+  @@index([dealId])
+  @@index([milestoneId])
+  @@constraint("evidence_has_content", check: "jsonb_array_length(files_json) > 0 OR text IS NOT NULL")
+  @@map("evidence")
+}
+
+// ============================================================================
+// PAYMENTS & LEDGER
+// ============================================================================
+
+model Payment {
+  id                    String          @id @default(uuid())
+  dealId                String
+  deal                  Deal            @relation(fields: [dealId], references: [id])
+  provider              PaymentProvider
+  providerPaymentId     String
+  providerCustomerId    String?
+  amountCents           BigInt          @db.BigInt
+  currency              String          @db.Char(3)
+  state                 PaymentState    @default(CREATED)
+  idempotencyKey        String          @unique
+  metadataJson          Json            @default("{}")
+  authorizedAt          DateTime?
+  capturedAt            DateTime?
+  failedAt              DateTime?
+  failureReason         String?
+  refundedAt            DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  payouts               Payout[]
+  ledgerEntries         LedgerEntry[]
+
+  @@index([dealId])
+  @@index([provider, providerPaymentId])
+  @@index([idempotencyKey])
+  @@map("payments")
+}
+
+model Payout {
+  id                   String        @id @default(uuid())
+  dealId               String
+  deal                 Deal          @relation(fields: [dealId], references: [id])
+  sellerId             String
+  seller               User          @relation(fields: [sellerId], references: [id])
+  paymentId            String
+  payment              Payment       @relation(fields: [paymentId], references: [id])
+  provider             PaymentProvider
+  providerPayoutId     String?
+  amountCents          BigInt        @db.BigInt
+  currency             String        @db.Char(3)
+  feeCents             BigInt        @default(0) @db.BigInt
+  netCents             BigInt        @db.BigInt
+  state                PayoutState   @default(PENDING)
+  idempotencyKey       String        @unique
+  metadataJson         Json          @default("{}")
+  scheduledFor         DateTime
+  processedAt          DateTime?
+  failedAt             DateTime?
+  failureReason        String?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  ledgerEntries        LedgerEntry[]
+
+  @@index([dealId])
+  @@index([sellerId])
+  @@index([state, scheduledFor], where: { state: { in: [PENDING, SCHEDULED] } })
+  @@map("payouts")
+}
+
+model LedgerEntry {
+  id                  String          @id @default(uuid())
+  dealId              String
+  deal                Deal            @relation(fields: [dealId], references: [id])
+  paymentId           String?
+  payment             Payment?        @relation(fields: [paymentId], references: [id])
+  payoutId            String?
+  payout              Payout?         @relation(fields: [payoutId], references: [id])
+  entryType           LedgerEntryType
+  amountCents         BigInt          @db.BigInt
+  currency            String          @db.Char(3)
+  balanceAfterCents   BigInt          @db.BigInt
+  description         String
+  metadataJson        Json            @default("{}")
+  createdAt           DateTime        @default(now())
+
+  @@index([dealId, createdAt])
+  @@index([paymentId])
+  @@index([payoutId])
+  @@constraint("valid_party", check: "(payment_id IS NOT NULL AND payout_id IS NULL) OR (payment_id IS NULL AND payout_id IS NOT NULL) OR (payment_id IS NULL AND payout_id IS NULL)")
+  @@map("ledger_entries")
+}
+
+// ============================================================================
+// DISPUTES
+// ============================================================================
+
+model Dispute {
+  id                   String          @id @default(uuid())
+  dealId               String
+  deal                 Deal            @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  openedBy             String
+  opener               User            @relation("DisputeOpenedBy", fields: [openedBy], references: [id])
+  reasonCategory       DisputeReason
+  reasonDescription    String
+  state                DisputeState    @default(OPEN)
+  evidenceDeadline     DateTime
+  assignedReviewerId   String?
+  assignedReviewer     User?           @relation(fields: [assignedReviewerId], references: [id])
+  assignedAt           DateTime?
+  decision             DisputeDecision?
+  decisionRationale    String?
+  decidedAt            DateTime?
+  appealDeadline       DateTime?
+  appealed             Boolean         @default(false)
+  appealDecision       DisputeDecision?
+  appealRationale      String?
+  appealDecidedAt      DateTime?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  evidence             DisputeEvidence[]
+
+  @@index([dealId])
+  @@index([state])
+  @@index([assignedReviewerId], where: { state: "UNDER_REVIEW" })
+  @@unique([dealId], where: { state: { notIn: [FINAL, CANCELLED] } })
+  @@map("disputes")
+}
+
+model DisputeEvidence {
+  id           String   @id @default(uuid())
+  disputeId    String
+  dispute      Dispute  @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  submittedBy  String
+  submitter    User     @relation(fields: [submittedBy], references: [id])
+  filesJson    Json     @default("[]")
+  text         String?
+  submittedAt  DateTime @default(now())
+  isLate       Boolean  @default(false)
+
+  @@index([disputeId])
+  @@map("dispute_evidence")
+}
+
+// ============================================================================
+// MARKETPLACE
+// ============================================================================
+
+model Category {
+  id          String     @id @default(uuid())
+  parentId    String?
+  parent      Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryHierarchy")
+  slug        String     @unique
+  name        String
+  description String?
+  icon        String?
+  sortOrder   Int        @default(0)
+  isActive    Boolean    @default(true)
+  createdAt   DateTime   @default(now())
+
+  listings    Listing[]
+
+  @@index([parentId])
+  @@map("categories")
+}
+
+model Listing {
+  id              String        @id @default(uuid())
+  sellerId        String
+  seller          User          @relation(fields: [sellerId], references: [id])
+  categoryId      String
+  category        Category      @relation(fields: [categoryId], references: [id])
+  title           String
+  description     String
+  priceCents      BigInt        @db.BigInt
+  currency        String        @default("USD") @db.Char(3)
+  deliveryTerms   Json          @default("{}")
+  requirements    String?
+  state           ListingState  @default(DRAFT)
+  viewCount       Int           @default(0)
+  purchaseCount   Int           @default(0)
+  publishedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  deletedAt       DateTime?
+
+  deals           Deal[]
+  reviews         Review[]
+
+  @@index([sellerId], where: { deletedAt: null })
+  @@index([categoryId], where: { state: "PUBLISHED" })
+  @@index([publishedAt], where: { state: "PUBLISHED" })
+  @@map("listings")
+}
+
+model Review {
+  id          String     @id @default(uuid())
+  dealId      String
+  deal        Deal       @relation(fields: [dealId], references: [id])
+  reviewerId  String
+  reviewer    User       @relation("ReviewReviewer", fields: [reviewerId], references: [id])
+  revieweeId  String
+  reviewee    User       @relation("ReviewReviewee", fields: [revieweeId], references: [id])
+  rating      Int
+  comment     String?
+  isVerified  Boolean    @default(true)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([dealId, reviewerId])
+  @@index([revieweeId])
+  @@constraint("different_parties", check: "reviewer_id <> reviewee_id")
+  @@map("reviews")
+}
+
+// ============================================================================
+// NOTIFICATIONS & SYSTEM
+// ============================================================================
+
+model Notification {
+  id        String         @id @default(uuid())
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  body      String
+  dataJson  Json           @default("{}")
+  readAt    DateTime?
+  createdAt DateTime       @default(now())
+
+  @@index([userId, readAt], where: { readAt: null })
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+model DealTimelineEvent {
+  id          String   @id @default(uuid())
+  dealId      String
+  deal        Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  eventType   String
+  eventData   Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  @@index([dealId, createdAt])
+  @@map("deal_timeline_events")
+}
+
+model DomainEvent {
+  id              BigInt   @id @default(autoincrement())
+  aggregateType   String
+  aggregateId     String   @db.Uuid
+  eventType       String
+  eventVersion    Int      @default(1)
+  payloadJson     Json
+  metadataJson    Json     @default("{}")
+  createdAt       DateTime @default(now())
+
+  @@index([aggregateType, aggregateId, id])
+  @@index([metadataJson], map: "idx_domain_events_correlation", fields: [(metadataJson->>'correlationId')])
+  @@index([createdAt])
+  @@map("domain_events")
+}
+
+model IdempotencyKey {
+  key            String   @id @db.VarChar(255)
+  requestHash    String   @db.Char(64)
+  responseStatus Int?
+  responseBody   Json?
+  createdAt      DateTime @default(now())
+  expiresAt      DateTime
+
+  @@index([expiresAt], where: { expiresAt: { lt: "now()" } })
+  @@map("idempotency_keys")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String?
+  action      String
+  resource    String
+  resourceId  String?
+  metadata    Json     @default("{}")
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+  @@index([resource, resourceId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
