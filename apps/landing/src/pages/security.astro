@@ -1,0 +1,11 @@
+---
+import Layout from "../layouts/Layout.astro";
+import SecurityPage from "../components/kite/SecurityPage";
+
+const title = "Security & Threat Model — Escrow Pigeon";
+const description = "How Escrow Pigeon protects funds and identities with Lucia Auth, Argon2id, MFA, PostgreSQL RLS, Stripe Connect, and PCI SAQ A.";
+---
+
+<Layout title={title} description={description}>
+  <SecurityPage client:load />
+</Layout>

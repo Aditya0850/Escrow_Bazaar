@@ -1,0 +1,11 @@
+---
+import Layout from "../layouts/Layout.astro";
+import EscrowPage from "../components/kite/EscrowPage";
+
+const title = "Escrow Workspace — Escrow Pigeon";
+const description = "Fund Stripe Connect milestones, confirm delivery, release payouts, and submit structured dispute evidence.";
+---
+
+<Layout title={title} description={description}>
+  <EscrowPage client:load />
+</Layout>

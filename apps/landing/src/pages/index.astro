@@ -1,0 +1,11 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Kite from "../components/kite/index";
+
+const title = "Escrow Pigeon — Centralized Escrow for Freelancers, Agencies & Clients";
+const description = "Trusted peer-to-peer service payments held in Stripe Connect until mutual acceptance. Identity verification, dispute resolution, USD/EUR/GBP settlement, and PCI SAQ A compliance — no crypto wallet required.";
+---
+
+<Layout title={title} description={description}>
+  <Kite client:load />
+</Layout>
