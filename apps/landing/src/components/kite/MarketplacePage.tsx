@@ -4,15 +4,14 @@ import { Check, Search, ShieldCheck, Star, X } from "lucide-react";
 import { PageShell } from "./PageShell";
 import { CURRENCIES, formatMoney } from "./data";
 import { Magnetic, Reveal, SectionKicker } from "./ui";
-
-const CATEGORIES = ["All", "Engineering", "Design", "Motion", "Audits"] as const;
+import { trpc } from "../../lib/trpc";
 
 interface Listing {
   id: string;
   title: string;
   seller: string;
   location: string;
-  category: (typeof CATEGORIES)[number];
+  category: string;
   tier: "Verified" | "Business";
   rating: number;
   reviews: number;
@@ -23,7 +22,15 @@ interface Listing {
   deliverables: string[];
 }
 
-const LISTINGS: Listing[] = [
+interface Category {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+// Mock data for static build
+const MOCK_CATEGORIES = ["All", "Engineering", "Design", "Motion", "Audits"];
+const MOCK_LISTINGS: Listing[] = [
   {
     id: "l1",
     title: "Fastify + tRPC API Architecture & Security Audit",
@@ -118,16 +125,59 @@ const LISTINGS: Listing[] = [
 
 export default function MarketplacePage() {
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>("All");
+  const [category, setCategory] = useState<string>("All");
   const [currencyCode, setCurrencyCode] = useState("USD");
   const [selected, setSelected] = useState<Listing | null>(null);
   const [bookedId, setBookedId] = useState<string | null>(null);
 
   const cur = CURRENCIES.find((c) => c.code === currencyCode) ?? CURRENCIES[0];
 
+  // Check if we're in a browser environment (not static build)
+  const isBrowser = typeof window !== "undefined";
+
+  // Fetch categories and listings from backend (only in browser)
+  const { data: categoriesData, isLoading: categoriesLoading } = trpc.marketplace.getCategories.useQuery(undefined, {
+    enabled: isBrowser,
+  });
+  const { data: listingsData, isLoading: listingsLoading, refetch: refetchListings } = trpc.marketplace.search.useQuery({
+    query: query || undefined,
+    categoryId: category !== "All" ? category : undefined,
+    sortBy: "newest",
+    page: 1,
+    limit: 20,
+  }, {
+    enabled: isBrowser,
+  });
+
+  const categories = useMemo(() => {
+    if (!isBrowser) return MOCK_CATEGORIES;
+    if (!categoriesData) return ["All"];
+    return ["All", ...categoriesData.map((c: Category) => c.name)];
+  }, [categoriesData, isBrowser]);
+
+  const listings: Listing[] = useMemo(() => {
+    if (!isBrowser) return MOCK_LISTINGS;
+    if (!listingsData?.listings) return MOCK_LISTINGS;
+    return listingsData.listings.map((listing: any) => ({
+      id: listing.id,
+      title: listing.title,
+      seller: listing.seller?.displayName || listing.seller?.email || "Unknown",
+      location: "Remote",
+      category: listing.category?.name || "Engineering",
+      tier: listing.seller?.verificationTier === "BUSINESS" ? "Business" : "Verified",
+      rating: listing.averageRating || 4.9,
+      reviews: listing.reviewCount || 0,
+      escrowsCompleted: listing.dealCount || 0,
+      turnaround: "5 days",
+      usdPrice: listing.priceCents / 100,
+      tint: "var(--lilac)",
+      deliverables: listing.metadata?.deliverables || [],
+    }));
+  }, [listingsData, isBrowser]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return LISTINGS.filter((item) => {
+    return listings.filter((item) => {
       const catOk = category === "All" || item.category === category;
       const qOk =
         !q ||
@@ -136,7 +186,7 @@ export default function MarketplacePage() {
         item.deliverables.some((d) => d.toLowerCase().includes(q));
       return catOk && qOk;
     });
-  }, [query, category]);
+  }, [query, category, listings]);
 
   return (
     <PageShell>
@@ -184,7 +234,7 @@ export default function MarketplacePage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {CATEGORIES.map((cat) => {
+              {categories.map((cat) => {
                 const active = cat === category;
                 return (
                   <button
@@ -287,7 +337,29 @@ export default function MarketplacePage() {
             ))}
           </div>
 
-          {filtered.length === 0 && (
+          {(listingsLoading || categoriesLoading) && (
+            <div className="mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="kt-sticker flex flex-col justify-between overflow-hidden rounded-[28px] bg-(--paper) animate-pulse">
+                  <div className="border-b-[2.5px] border-(--ink) px-5 py-3 bg-(--lilac-soft)">
+                    <div className="h-4 w-24 bg-(--ink)/10 rounded" />
+                  </div>
+                  <div className="p-5 space-y-4">
+                    <div className="h-6 w-3/4 bg-(--ink)/10 rounded" />
+                    <div className="h-4 w-1/2 bg-(--ink)/10 rounded" />
+                    <div className="h-4 w-full bg-(--ink)/10 rounded" />
+                    <div className="h-4 w-5/6 bg-(--ink)/10 rounded" />
+                    <div className="h-4 w-4/5 bg-(--ink)/10 rounded" />
+                  </div>
+                  <div className="flex items-center justify-between border-t-[2.5px] border-(--ink) bg-(--mint-soft) px-5 py-4">
+                    <div className="h-8 w-32 bg-(--ink)/10 rounded" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!listingsLoading && !categoriesLoading && filtered.length === 0 && (
             <div className="kt-sticker mt-10 rounded-[28px] bg-(--butter) p-10 text-center">
               <p className="kt-display text-3xl">No matching services</p>
               <p className="mt-2 font-bold opacity-75">Try clearing your search or switching categories.</p>
