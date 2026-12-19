@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, Check, FileText, Lock, Plus, Send, Shield } from "lucide-react";
 import { PageShell } from "./PageShell";
 import { formatMoney } from "./data";
 import { Magnetic, Reveal, SectionKicker } from "./ui";
+import { trpc } from "../../lib/trpc";
 
 type EscrowStatus = "funded" | "delivered" | "released" | "disputed";
 
@@ -20,7 +21,15 @@ interface EscrowItem {
   evidence?: string;
 }
 
-const INITIAL_ESCROWS: EscrowItem[] = [
+const STATUS_STYLE: Record<EscrowStatus, { label: string; bg: string }> = {
+  funded: { label: "Funded in Stripe Connect", bg: "var(--butter)" },
+  delivered: { label: "Delivery Submitted", bg: "var(--lilac)" },
+  released: { label: "Released", bg: "var(--mint)" },
+  disputed: { label: "In Dispute Review", bg: "var(--pink)" },
+};
+
+// Mock data for static build
+const MOCK_ESCROWS: EscrowItem[] = [
   {
     id: "ESC-4021",
     title: "Brand Motion Kit (6 Loops)",
@@ -68,15 +77,7 @@ const INITIAL_ESCROWS: EscrowItem[] = [
   },
 ];
 
-const STATUS_STYLE: Record<EscrowStatus, { label: string; bg: string }> = {
-  funded: { label: "Funded in Stripe Connect", bg: "var(--butter)" },
-  delivered: { label: "Delivery Submitted", bg: "var(--lilac)" },
-  released: { label: "Released", bg: "var(--mint)" },
-  disputed: { label: "In Dispute Review", bg: "var(--pink)" },
-};
-
 export default function EscrowPage() {
-  const [escrows, setEscrows] = useState<EscrowItem[]>(INITIAL_ESCROWS);
   const [filter, setFilter] = useState<"all" | EscrowStatus>("all");
   const [showNew, setShowNew] = useState(false);
   const [disputeId, setDisputeId] = useState<string | null>(null);
@@ -89,29 +90,49 @@ export default function EscrowPage() {
   const [currency, setCurrency] = useState<"USD" | "EUR" | "GBP" | "INR">("USD");
   const [deliverable, setDeliverable] = useState("");
 
+  // Check if we're in a browser environment (not static build)
+  const isBrowser = typeof window !== "undefined";
+
+  // Fetch deals from backend (only in browser)
+  const { data: dealsData, isLoading } = trpc.deals.getMyDeals.useQuery({
+    limit: 20,
+  }, {
+    enabled: isBrowser,
+  });
+
+  // Map backend deals to UI format
+  const escrows: EscrowItem[] = useMemo(() => {
+    if (!isBrowser) return MOCK_ESCROWS;
+    if (!dealsData?.deals) return MOCK_ESCROWS;
+    return dealsData.deals.map((deal: any) => {
+      const isBuyer = deal.buyerId === deal.user?.id; // This would need user context
+      return {
+        id: deal.id,
+        title: deal.title,
+        counterparty: isBuyer ? deal.seller?.displayName : deal.buyer?.displayName,
+        role: isBuyer ? "Buyer" : "Seller",
+        amount: deal.amountCents / 100,
+        currency: deal.currency as "USD" | "EUR" | "GBP" | "INR",
+        status: mapDealStateToStatus(deal.state),
+        updatedAt: new Date(deal.updatedAt).toLocaleDateString(),
+        deliverable: deal.deliverables?.[0]?.name || "Milestone",
+        evidence: deal.dispute?.evidence,
+      };
+    });
+  }, [dealsData, isBrowser]);
+
   const visible = escrows.filter((e) => filter === "all" || e.status === filter);
 
   const updateStatus = (id: string, status: EscrowStatus, extra?: Partial<EscrowItem>) => {
-    setEscrows((list) =>
-      list.map((item) => (item.id === id ? { ...item, status, updatedAt: "Just now", ...extra } : item)),
-    );
+    // This would need to call the backend API to update deal state
+    console.log("Update status:", id, status, extra);
   };
 
-  const createEscrow = (e: React.FormEvent) => {
+  const createEscrow = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !counterparty.trim()) return;
-    const next: EscrowItem = {
-      id: `ESC-${Math.floor(4022 + Math.random() * 900)}`,
-      title: title.trim(),
-      counterparty: counterparty.trim(),
-      role: "Buyer",
-      amount: Math.max(50, Number(amount) || 500),
-      currency,
-      status: "funded",
-      updatedAt: "Just now",
-      deliverable: deliverable.trim() || "Milestone funded via Stripe Connect",
-    };
-    setEscrows((prev) => [next, ...prev]);
+    // This would call the backend createDeal mutation
+    console.log("Create escrow:", { title, counterparty, amount, currency, deliverable });
     setTitle("");
     setCounterparty("");
     setDeliverable("");
@@ -120,6 +141,23 @@ export default function EscrowPage() {
 
   const heldCount = escrows.filter((e) => e.status === "funded" || e.status === "delivered").length;
   const releasedCount = escrows.filter((e) => e.status === "released").length;
+
+  function mapDealStateToStatus(state: string): EscrowStatus {
+    switch (state) {
+      case "PAYMENT_AUTHORIZED":
+      case "IN_PROGRESS":
+        return "funded";
+      case "DELIVERED":
+        return "delivered";
+      case "RELEASED":
+      case "COMPLETED":
+        return "released";
+      case "DISPUTED":
+        return "disputed";
+      default:
+        return "funded";
+    }
+  }
 
   return (
     <PageShell>
