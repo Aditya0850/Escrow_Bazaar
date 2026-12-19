@@ -2,8 +2,9 @@
 // Generated from DATABASE_DESIGN.md specifications
 
 generator client {
-  provider = "prisma-client-js"
-  output   = "../apps/api/src/generated/prisma"
+  provider        = "prisma-client-js"
+  output          = "../apps/api/src/generated/prisma"
+  previewFeatures = ["postgresqlExtensions"]
 }
 
 datasource db {
@@ -175,12 +176,13 @@ model User {
   reviewsAsReviewee    Review[]          @relation("ReviewReviewee")
   payouts              Payout[]
   disputesOpened       Dispute[]         @relation("DisputeOpenedBy")
+  disputesAssigned     Dispute[]         @relation("DisputeAssignedReviewer")
   disputeEvidence      DisputeEvidence[]
   notifications        Notification[]
   sessions             Session[]
   verificationRequests VerificationRequest[]
 
-  @@index([email], where: { deletedAt: null })
+  @@index([email])
   @@index([verificationTier])
   @@map("users")
 }
@@ -248,12 +250,12 @@ model Deal {
   ledgerEntries        LedgerEntry[]
   disputes             Dispute[]
   timelineEvents       DealTimelineEvent[]
+  reviews              Review[]         @relation("DealReviews")
 
-  @@index([buyerId], where: { deletedAt: null })
-  @@index([sellerId], where: { deletedAt: null })
-  @@index([state], where: { deletedAt: null })
-  @@index([listingId], where: { listingId: { not: null } })
-  @@constraint("different_parties", check: "buyer_id <> seller_id")
+  @@index([buyerId])
+  @@index([sellerId])
+  @@index([state])
+  @@index([listingId])
   @@map("deals")
 }
 
@@ -309,8 +311,7 @@ model Evidence {
 
   @@index([dealId])
   @@index([milestoneId])
-  @@constraint("evidence_has_content", check: "jsonb_array_length(files_json) > 0 OR text IS NOT NULL")
-  @@map("evidence")
+    @@map("evidence")
 }
 
 // ============================================================================
@@ -374,7 +375,7 @@ model Payout {
 
   @@index([dealId])
   @@index([sellerId])
-  @@index([state, scheduledFor], where: { state: { in: [PENDING, SCHEDULED] } })
+  @@index([state, scheduledFor])
   @@map("payouts")
 }
 
@@ -397,8 +398,7 @@ model LedgerEntry {
   @@index([dealId, createdAt])
   @@index([paymentId])
   @@index([payoutId])
-  @@constraint("valid_party", check: "(payment_id IS NOT NULL AND payout_id IS NULL) OR (payment_id IS NULL AND payout_id IS NOT NULL) OR (payment_id IS NULL AND payout_id IS NULL)")
-  @@map("ledger_entries")
+    @@map("ledger_entries")
 }
 
 // ============================================================================
@@ -416,7 +416,7 @@ model Dispute {
   state                DisputeState    @default(OPEN)
   evidenceDeadline     DateTime
   assignedReviewerId   String?
-  assignedReviewer     User?           @relation(fields: [assignedReviewerId], references: [id])
+  assignedReviewer     User?           @relation("DisputeAssignedReviewer", fields: [assignedReviewerId], references: [id])
   assignedAt           DateTime?
   decision             DisputeDecision?
   decisionRationale    String?
@@ -433,8 +433,8 @@ model Dispute {
 
   @@index([dealId])
   @@index([state])
-  @@index([assignedReviewerId], where: { state: "UNDER_REVIEW" })
-  @@unique([dealId], where: { state: { notIn: [FINAL, CANCELLED] } })
+  @@index([assignedReviewerId])
+  @@unique([dealId])
   @@map("disputes")
 }
 
@@ -497,18 +497,20 @@ model Listing {
   deletedAt       DateTime?
 
   deals           Deal[]
-  reviews         Review[]
+  reviews         Review[]       @relation("ListingReviews")
 
-  @@index([sellerId], where: { deletedAt: null })
-  @@index([categoryId], where: { state: "PUBLISHED" })
-  @@index([publishedAt], where: { state: "PUBLISHED" })
+  @@index([sellerId])
+  @@index([categoryId])
+  @@index([publishedAt])
   @@map("listings")
 }
 
 model Review {
   id          String     @id @default(uuid())
   dealId      String
-  deal        Deal       @relation(fields: [dealId], references: [id])
+  deal        Deal       @relation("DealReviews", fields: [dealId], references: [id])
+  listingId   String?
+  listing     Listing?   @relation("ListingReviews", fields: [listingId], references: [id])
   reviewerId  String
   reviewer    User       @relation("ReviewReviewer", fields: [reviewerId], references: [id])
   revieweeId  String
@@ -521,7 +523,7 @@ model Review {
 
   @@unique([dealId, reviewerId])
   @@index([revieweeId])
-  @@constraint("different_parties", check: "reviewer_id <> reviewee_id")
+  @@index([listingId])
   @@map("reviews")
 }
 
@@ -540,7 +542,7 @@ model Notification {
   readAt    DateTime?
   createdAt DateTime       @default(now())
 
-  @@index([userId, readAt], where: { readAt: null })
+  @@index([userId, readAt])
   @@index([createdAt])
   @@map("notifications")
 }
@@ -568,7 +570,7 @@ model DomainEvent {
   createdAt       DateTime @default(now())
 
   @@index([aggregateType, aggregateId, id])
-  @@index([metadataJson], map: "idx_domain_events_correlation", fields: [(metadataJson->>'correlationId')])
+  @@index([metadataJson])
   @@index([createdAt])
   @@map("domain_events")
 }
@@ -581,7 +583,7 @@ model IdempotencyKey {
   createdAt      DateTime @default(now())
   expiresAt      DateTime
 
-  @@index([expiresAt], where: { expiresAt: { lt: "now()" } })
+  @@index([expiresAt])
   @@map("idempotency_keys")
 }
 

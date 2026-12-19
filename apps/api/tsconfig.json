@@ -7,14 +7,13 @@
     "paths": {
       "@escrow-pigeon/shared/*": ["../../packages/shared/src/*"],
       "@escrow-pigeon/ui/*": ["../../packages/ui/src/*"],
-      "@escrow-pigeon/config/*": ["../../packages/config/*"]
+      "@escrow-pigeon/api/generated/prisma": ["src/generated/prisma"]
     },
     "types": ["node", "vitest/globals"]
   },
   "include": ["src/**/*", "prisma/**/*"],
   "references": [
     { "path": "../../packages/shared" },
-    { "path": "../../packages/ui" },
-    { "path": "../../packages/config" }
+    { "path": "../../packages/ui" }
   ]
 }
