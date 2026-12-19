@@ -7,6 +7,7 @@ interface Props {
 }
 
 const { title, description } = Astro.props;
+const apiUrl = import.meta.env.API_URL || "http://localhost:3000";
 ---
 
 <!doctype html>
@@ -23,6 +24,7 @@ const { title, description } = Astro.props;
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
+    <meta name="api-url" content={apiUrl} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
   <body>
