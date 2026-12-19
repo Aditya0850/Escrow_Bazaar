@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ArrowRight, Check, Eye, EyeOff, Fingerprint, KeyRound, Lock, ShieldAlert, ShieldCheck } from "lucide-react";
 import { PageShell } from "./PageShell";
 import { Magnetic, SectionKicker } from "./ui";
+import { trpc } from "../../lib/trpc";
 
 interface PasswordCheck {
   label: string;
@@ -28,6 +29,12 @@ export default function LoginPage() {
   const [acceptPolicy, setAcceptPolicy] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+
+  // tRPC mutations
+  const registerMutation = trpc.auth.register.useMutation();
+  const loginMutation = trpc.auth.login.useMutation();
+  const enableMFAMutation = trpc.auth.enableMFA.useMutation();
 
   const checks = useMemo(() => getPasswordChecks(password), [password]);
   const passedCount = checks.filter((c) => c.ok).length;
@@ -44,7 +51,7 @@ export default function LoginPage() {
 
   const passwordsMatch = confirmPassword.length === 0 || password === confirmPassword;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!email.trim() || !password.trim()) return;
@@ -67,7 +74,39 @@ export default function LoginPage() {
       return;
     }
 
-    setSubmitted(true);
+    setIsLoading(true);
+
+    try {
+      if (mode === "signup") {
+        // Register new user
+        const result = await registerMutation.mutateAsync({
+          email: email.trim(),
+          password,
+          displayName: email.split('@')[0],
+        });
+
+        // Enable MFA for the new user
+        const mfaResult = await enableMFAMutation.mutateAsync();
+
+        // If TOTP, we need to show QR code for user to scan
+        if (mfaResult.qrCode && mfaMethod === "totp") {
+          // For now, just show success - in production we'd show the QR code
+          console.log("TOTP QR Code:", mfaResult.qrCode);
+        }
+      } else {
+        // Login existing user
+        await loginMutation.mutateAsync({
+          email: email.trim(),
+          password,
+          mfaCode: mfaCode.trim() || undefined,
+        });
+      }
+      setSubmitted(true);
+    } catch (err: any) {
+      setError(err?.message || "Authentication failed. Please try again.");
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -332,9 +371,20 @@ export default function LoginPage() {
                 <Magnetic className="mt-2 w-full">
                   <button
                     type="submit"
-                    className="kt-btn w-full rounded-full bg-(--tang) px-6 py-3.5 text-base font-extrabold"
+                    disabled={isLoading || registerMutation.isPending || loginMutation.isPending || enableMFAMutation.isPending}
+                    className="kt-btn w-full rounded-full bg-(--tang) px-6 py-3.5 text-base font-extrabold disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {mode === "signin" ? "Sign in securely" : "Create protected Basic account"}
+                    {isLoading || registerMutation.isPending || loginMutation.isPending || enableMFAMutation.isPending ? (
+                      <>
+                        <svg className="animate-spin -ml-1 mr-2 h-5 w-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                        </svg>
+                        Processing...
+                      </>
+                    ) : (
+                      mode === "signin" ? "Sign in securely" : "Create protected Basic account"
+                    )}
                   </button>
                 </Magnetic>
               </form>
