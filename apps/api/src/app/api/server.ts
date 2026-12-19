@@ -52,8 +52,23 @@ export async function createServer() {
   // Plugins
   await server.register(fastifySensible);
 
+  // Allow multiple origins: web app (5173), landing page (4321), and any configured appUrl
+  const allowedOrigins = [
+    config.appUrl,
+    'http://localhost:4321', // Astro landing page dev server
+    'http://localhost:5173', // React web app dev server
+  ].filter(Boolean);
+
   await server.register(fastifyCors, {
-    origin: config.appUrl,
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true); // Allow non-browser requests
+      if (allowedOrigins.includes(origin)) return cb(null, true);
+      // Allow any localhost port in development
+      if (config.nodeEnv === 'development' && origin.startsWith('http://localhost:')) {
+        return cb(null, true);
+      }
+      cb(new Error(`CORS: Origin ${origin} not allowed`), false);
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-API-Version'],
@@ -273,5 +288,3 @@ async function start() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   start();
 }
-
-export { createServer, start };
