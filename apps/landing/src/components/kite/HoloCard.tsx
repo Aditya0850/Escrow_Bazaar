@@ -1,4 +1,5 @@
 import { motion, useMotionTemplate, useTransform, type MotionValue } from "motion/react";
+import { withBase } from "./data";
 
 /**
  * Holographic card that tilts with the pointer. px/py are normalized (-0.5..0.5) and already sprung.
@@ -34,8 +35,8 @@ export function HoloCard({ px, py, className = "" }: { px: MotionValue<number>; 
         style={{ rotateX, rotateY }}
       >
         <motion.div
-          className="absolute inset-0 bg-[url(/images/kite/card.webp)] bg-[length:300%_auto]"
-          style={{ backgroundPosition: texPos, filter: hueFilter }}
+          className="absolute inset-0 bg-[length:300%_auto]"
+          style={{ backgroundImage: `url(${withBase("/images/kite/card.webp")})`, backgroundPosition: texPos, filter: hueFilter }}
         />
         <motion.div
           className="absolute inset-0 opacity-55 mix-blend-color-dodge"

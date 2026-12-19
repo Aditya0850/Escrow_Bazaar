@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { MotionConfig } from "motion/react";
 import { KiteMark, KiteStyles } from "./ui";
+import { withBase } from "./data";
 import { Nav } from "./Nav";
 
 export function PageShell({ children }: { children: ReactNode }) {
@@ -16,9 +17,9 @@ export function PageShell({ children }: { children: ReactNode }) {
               <KiteMark className="h-4 w-4" /> © 2026 Escrow Pigeon · Stripe Connect &amp; PCI SAQ A
             </span>
             <div className="flex gap-4">
-              <a href="/security" className="hover:underline">Security</a>
-              <a href="/verification" className="hover:underline">Compliance</a>
-              <a href="/" className="hover:underline">Home</a>
+              <a href={withBase("/security")} className="hover:underline">Security</a>
+              <a href={withBase("/verification")} className="hover:underline">Compliance</a>
+              <a href={withBase("/")} className="hover:underline">Home</a>
             </div>
           </div>
         </footer>

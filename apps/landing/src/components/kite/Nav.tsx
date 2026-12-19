@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { motion, useMotionValueEvent, useScroll } from "motion/react";
-import { EASE_OUT, NAV_LINKS } from "./data";
+import { AnimatePresence, motion, useMotionValueEvent, useScroll } from "motion/react";
+import { Menu, X } from "lucide-react";
+import { EASE_OUT, NAV_LINKS, withBase } from "./data";
 import { KiteMark, Magnetic } from "./ui";
 
 export function Nav() {
   const { scrollY } = useScroll();
   const [scrolled, setScrolled] = useState(false);
   const [hovered, setHovered] = useState<string | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
   useMotionValueEvent(scrollY, "change", (v) => setScrolled(v > 40));
 
   return (
@@ -19,10 +21,10 @@ export function Nav() {
       <nav
         aria-label="Main"
         className={`mx-auto flex max-w-6xl items-center justify-between rounded-[22px] px-3 py-2.5 transition-[background-color,box-shadow,border-color] duration-300 sm:px-4 ${
-          scrolled ? "kt-sticker bg-(--paper)" : "border-[2.5px] border-transparent"
+          scrolled || mobileOpen ? "kt-sticker bg-(--paper)" : "border-[2.5px] border-transparent"
         }`}
       >
-        <a href="/" className="group flex items-center gap-2" aria-label="Escrow Pigeon home">
+        <a href={withBase("/")} className="group flex items-center gap-2" aria-label="Escrow Pigeon home">
           <KiteMark className="h-8 w-8 transition-transform duration-500 group-hover:-translate-y-1 group-hover:rotate-[-14deg]" />
           <span className="kt-display text-[1.5rem] leading-none">escrow pigeon</span>
         </a>
@@ -49,16 +51,59 @@ export function Nav() {
         </ul>
 
         <div className="flex items-center gap-2">
-          <a href="/login" className="hidden rounded-full px-4 py-2 text-[15px] font-bold underline-offset-4 hover:underline sm:block">
+          <a href={withBase("/login")} className="hidden rounded-full px-4 py-2 text-[15px] font-bold underline-offset-4 hover:underline sm:block">
             Log in
           </a>
           <Magnetic>
-            <a href="/escrow" className="kt-btn rounded-full bg-(--ink) px-5 py-2.5 text-[15px] font-extrabold text-(--paper)">
+            <a href={withBase("/escrow")} className="kt-btn rounded-full bg-(--ink) px-5 py-2.5 text-[15px] font-extrabold text-(--paper)">
               Start Escrow
             </a>
           </Magnetic>
+          <button
+            type="button"
+            aria-label={mobileOpen ? "Close menu" : "Open menu"}
+            aria-expanded={mobileOpen}
+            onClick={() => setMobileOpen((o) => !o)}
+            className="grid h-10 w-10 place-items-center rounded-full border-2 border-(--ink) bg-(--paper) md:hidden"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
         </div>
       </nav>
+
+      <AnimatePresence>
+        {mobileOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            className="kt-sticker mx-auto mt-2 max-w-6xl rounded-[22px] bg-(--paper) p-4 md:hidden"
+          >
+            <ul className="flex flex-col gap-1">
+              {NAV_LINKS.map((link) => (
+                <li key={link.href}>
+                  <a
+                    href={link.href}
+                    onClick={() => setMobileOpen(false)}
+                    className="block rounded-xl px-4 py-2.5 text-base font-extrabold hover:bg-(--butter)"
+                  >
+                    {link.label}
+                  </a>
+                </li>
+              ))}
+              <li>
+                <a
+                  href={withBase("/login")}
+                  onClick={() => setMobileOpen(false)}
+                  className="block rounded-xl px-4 py-2.5 text-base font-extrabold hover:bg-(--butter)"
+                >
+                  Log in
+                </a>
+              </li>
+            </ul>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.header>
   );
 }

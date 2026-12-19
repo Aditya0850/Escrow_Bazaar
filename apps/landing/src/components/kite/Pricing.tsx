@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { motion } from "motion/react";
 import { Check } from "lucide-react";
-import { PLANS } from "./data";
+import { PLANS, withBase } from "./data";
 import { Magnetic, Reveal, RollingNumber, StickerIn } from "./ui";
 
 const TONES: Record<string, string> = { paper: "var(--paper)", tang: "var(--tang)", lilac: "var(--lilac)" };
@@ -78,7 +78,7 @@ export function Pricing() {
                   </ul>
                   <Magnetic className="mt-8 w-full">
                     <a
-                      href="#top"
+                      href={plan.name === "Basic" ? withBase("/login") : withBase("/verification")}
                       className={`kt-btn block w-full rounded-full px-6 py-3.5 text-center text-lg font-extrabold ${hot ? "bg-(--ink) text-(--paper)" : "bg-(--paper)"}`}
                     >
                       {plan.cta}

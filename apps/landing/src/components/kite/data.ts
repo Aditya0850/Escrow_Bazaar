@@ -15,11 +15,18 @@ export const COLORS = {
   pink: "#FF9CC5",
 };
 
+export function withBase(path: string) {
+  const base = import.meta.env.BASE_URL || "/";
+  const cleanBase = base.endsWith("/") ? base.slice(0, -1) : base;
+  if (!path.startsWith("/")) return `${cleanBase}/${path}`;
+  return `${cleanBase}${path}`;
+}
+
 export const NAV_LINKS = [
-  { href: "/marketplace", label: "Marketplace" },
-  { href: "/escrow", label: "Escrow" },
-  { href: "/verification", label: "Verification" },
-  { href: "/#kt-pricing", label: "Tiers" },
+  { href: withBase("/marketplace"), label: "Marketplace" },
+  { href: withBase("/escrow"), label: "Escrow" },
+  { href: withBase("/verification"), label: "Verification" },
+  { href: withBase("/#kt-pricing"), label: "Tiers" },
 ];
 
 export interface Currency {

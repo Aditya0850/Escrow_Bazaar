@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, Check, Eye, EyeOff, Fingerprint, KeyRound, Lock, ShieldAlert, ShieldCheck } from "lucide-react";
 import { PageShell } from "./PageShell";
+import { withBase } from "./data";
 import { Magnetic, SectionKicker } from "./ui";
 import { trpc } from "../../lib/trpc";
 
@@ -152,7 +153,7 @@ export default function LoginPage() {
                   Stripe Identity KYC/KYB before high-value releases
                 </li>
               </ul>
-              <a href="/security" className="mt-4 inline-flex items-center gap-1.5 text-sm font-black underline underline-offset-4">
+              <a href={withBase("/security")} className="mt-4 inline-flex items-center gap-1.5 text-sm font-black underline underline-offset-4">
                 Read full Security &amp; Threat Model <ArrowRight className="h-4 w-4" />
               </a>
             </div>
@@ -202,7 +203,7 @@ export default function LoginPage() {
                   </div>
                 )}
                 <a
-                  href="/escrow"
+                  href={withBase("/escrow")}
                   className="kt-btn mt-5 inline-flex items-center gap-2 rounded-full bg-(--ink) px-6 py-3 text-sm font-extrabold text-(--paper)"
                 >
                   Open Escrow Workspace <ArrowRight className="h-4 w-4" />
@@ -344,7 +345,7 @@ export default function LoginPage() {
                         className="mt-0.5 h-4 w-4 accent-(--ink)"
                       />
                       <span>
-                        I agree to Escrow Pigeon’s <a href="/security" className="underline">Security &amp; Privacy Policy</a> (GDPR, CCPA, and Stripe Connect terms).
+                        I agree to Escrow Pigeon’s <a href={withBase("/security")} className="underline">Security &amp; Privacy Policy</a> (GDPR, CCPA, and Stripe Connect terms).
                       </span>
                     </label>
                   </>

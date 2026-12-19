@@ -9,7 +9,7 @@ import {
   useTransform,
 } from "motion/react";
 import { ArrowDown, Star } from "lucide-react";
-import { EASE_OUT } from "./data";
+import { EASE_OUT, withBase } from "./data";
 import { HoloCard } from "./HoloCard";
 import { FlyingKite, Magnetic } from "./ui";
 
@@ -114,7 +114,7 @@ export function Hero() {
             transition={{ duration: 0.8, ease: EASE_OUT, delay: 0.85 }}
           >
             <Magnetic>
-              <a href="#kt-pricing" className="kt-btn rounded-full bg-(--ink) px-7 py-4 text-lg font-extrabold text-(--paper)">
+              <a href={withBase("/escrow")} className="kt-btn rounded-full bg-(--ink) px-7 py-4 text-lg font-extrabold text-(--paper)">
                 Start an escrow
               </a>
             </Magnetic>

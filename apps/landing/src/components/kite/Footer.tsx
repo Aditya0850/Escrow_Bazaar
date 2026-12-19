@@ -1,35 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import { animate, motion, useInView, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import { ArrowRight } from "lucide-react";
-import { EASE_OUT } from "./data";
+import { EASE_OUT, withBase } from "./data";
 import { FlyingKite, KiteMark, Magnetic } from "./ui";
 
 const LINKS = [
   {
     title: "Product",
     items: [
-      { label: "Escrow workspace", href: "/escrow" },
-      { label: "Service marketplace", href: "/marketplace" },
-      { label: "Verification tiers", href: "/verification" },
-      { label: "Multi-currency", href: "/#kt-currency" },
+      { label: "Escrow workspace", href: withBase("/escrow") },
+      { label: "Service marketplace", href: withBase("/marketplace") },
+      { label: "Verification tiers", href: withBase("/verification") },
+      { label: "Multi-currency", href: withBase("/#kt-currency") },
     ],
   },
   {
     title: "Platform",
     items: [
-      { label: "Stripe Connect", href: "/escrow" },
-      { label: "Dispute resolution", href: "/escrow" },
-      { label: "PCI SAQ A", href: "/verification" },
-      { label: "GDPR & CCPA", href: "/verification" },
+      { label: "Stripe Connect", href: withBase("/escrow") },
+      { label: "Dispute resolution", href: withBase("/escrow") },
+      { label: "PCI SAQ A", href: withBase("/security") },
+      { label: "GDPR & CCPA", href: withBase("/verification") },
     ],
   },
   {
     title: "Account",
     items: [
-      { label: "Log in", href: "/login" },
-      { label: "Start Basic tier", href: "/login" },
-      { label: "Pricing & tiers", href: "/#kt-pricing" },
-      { label: "FAQs", href: "/#kt-faq" },
+      { label: "Log in", href: withBase("/login") },
+      { label: "Start Basic tier", href: withBase("/login") },
+      { label: "Pricing & tiers", href: withBase("/#kt-pricing") },
+      { label: "FAQs", href: withBase("/#kt-faq") },
     ],
   },
 ];
@@ -100,7 +100,7 @@ export function Footer() {
             </p>
             <div className="mt-8">
               <Magnetic>
-                <a href="#top" className="kt-btn group inline-flex items-center gap-2 rounded-full bg-(--tang) px-7 py-4 text-lg font-extrabold text-[#141217] [--ink:#FFF5EA]">
+                <a href={withBase("/escrow")} className="kt-btn group inline-flex items-center gap-2 rounded-full bg-(--tang) px-7 py-4 text-lg font-extrabold text-[#141217] [--ink:#FFF5EA]">
                   Start an escrow
                   <ArrowRight className="h-5 w-5 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={2.75} />
                 </a>
