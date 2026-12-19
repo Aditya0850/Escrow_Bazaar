@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "outDir": "dist",
-    "rootDir": "src",
+    "rootDir": ".",
     "baseUrl": ".",
     "paths": {
       "@escrow-pigeon/shared/*": ["../../packages/shared/src/*"],
@@ -17,9 +17,5 @@
     "types": ["vite/client", "vitest/globals"]
   },
   "include": ["src/**/*", "vite.config.ts"],
-  "references": [
-    { "path": "../../packages/shared" },
-    { "path": "../../packages/ui" },
-    { "path": "../../packages/config" }
-  ]
+  "exclude": ["node_modules", "dist"]
 }
