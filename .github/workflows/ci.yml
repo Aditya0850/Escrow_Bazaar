@@ -20,7 +20,7 @@ concurrency:
 
 env:
   NODE_VERSION: '22'
-  PNPM_VERSION: '9'
+  PNPM_VERSION: '9.12.0'
   DATABASE_URL: postgresql://escrow_pigeon:test_password@localhost:5432/escrow_pigeon_test
   REDIS_URL: redis://localhost:6379
 
