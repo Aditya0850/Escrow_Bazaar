@@ -40,8 +40,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
-          cache-dependency-path: pnpm-lock.yaml
+          # pnpm store caching disabled to avoid "paths not resolved" error
+          # The pnpm install is fast enough without store caching
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
