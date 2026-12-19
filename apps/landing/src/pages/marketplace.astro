@@ -1,0 +1,11 @@
+---
+import Layout from "../layouts/Layout.astro";
+import MarketplacePage from "../components/kite/MarketplacePage";
+
+const title = "Marketplace — Escrow Pigeon";
+const description = "Browse vetted freelancers and agencies with Stripe Identity verification and escrow-backed milestone bookings.";
+---
+
+<Layout title={title} description={description}>
+  <MarketplacePage client:load />
+</Layout>
