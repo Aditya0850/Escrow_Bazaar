@@ -2,8 +2,7 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "outDir": "dist",
-    "rootDir": ".",
-    "composite": true
+    "rootDir": "."
   },
   "include": ["package.json"],
   "exclude": ["node_modules", "dist"]
