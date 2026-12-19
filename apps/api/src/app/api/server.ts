@@ -11,6 +11,7 @@ import { fastifyRateLimit } from '@fastify/rate-limit';
 import { fastifySensible } from '@fastify/sensible';
 import { fastifySwagger } from '@fastify/swagger';
 import { fastifySwaggerUi } from '@fastify/swagger-ui';
+import { fastifyTRPCPlugin } from '@trpc/server/adapters/fastify';
 import Stripe from 'stripe';
 import { createContext } from '../../shared/api/context';
 import { appRouter } from '../../shared/api/router';
@@ -158,19 +159,24 @@ export async function createServer() {
   });
 
   // ============================================================================
-  // tRPC Endpoint (placeholder)
+  // tRPC Endpoint
   // ============================================================================
 
-  server.all('/api/trpc/*', async (request, reply) => {
-    const headers = new Headers();
-    headers.set('Content-Type', 'application/json');
-    return reply.status(200).send({ message: 'tRPC endpoint - use @trpc/server/adapters/fastify' });
-  });
-
-  server.post('/api/trpc', async (request, reply) => {
-    const headers = new Headers();
-    headers.set('Content-Type', 'application/json');
-    return reply.status(200).send({ message: 'tRPC endpoint - use @trpc/server/adapters/fastify' });
+  await server.register(fastifyTRPCPlugin, {
+    prefix: '/api/trpc',
+    trpcOptions: {
+      router: appRouter,
+      createContext: async (opts: { req: fastify.FastifyRequest; res: fastify.FastifyReply }) => {
+        const headers = new Headers();
+        for (const [key, value] of Object.entries(opts.req.headers)) {
+          if (value !== undefined) {
+            headers.set(key, Array.isArray(value) ? value.join(', ') : value);
+          }
+        }
+        const reqId = opts.req.id ?? crypto.randomUUID();
+        return createContext({ headers, reqId });
+      },
+    },
   });
 
   // ============================================================================
