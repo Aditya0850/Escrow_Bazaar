@@ -1,39 +1,89 @@
+/**
+ * paymentsRouter - tRPC procedures for Stripe Connect escrow payments
+ *
+ * Fixed:
+ * - Imports from ../../shared/api/middleware (was non-existent ./trpc)
+ * - Uses ctx.user (matching context.ts)
+ * - Uses z.string().uuid() (matching prisma/schema.prisma)
+ * - Adds multi-currency, fee preview, payouts, and chargeback admin endpoints
+ */
+
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
-import { router, protectedProcedure, adminProcedure } from '../../shared/api/trpc';
+import { PaymentState, Prisma } from '../../generated/prisma';
+import { Currency, getSupportedCurrencies } from '@escrow-pigeon/shared';
+import { router, publicProcedure, protectedProcedure, adminProcedure } from '../../shared/api/middleware';
 import { paymentService } from './index';
-import { getConfig } from '../../config/schema';
-import { DealState } from '@prisma/client';
+import { calculateFee } from './fees';
+import { getSellerPayouts } from './payouts';
+import { listChargebacks, submitChargebackEvidence } from './chargebacks';
 
-/**
- * paymentsRouter - tRPC procedures for Stripe Connect payments
- *
- * Importers: root API router (apps/api/src/shared/api/router.ts)
- * Affected API: tRPC procedures for Stripe Connect onboarding, PaymentIntent creation/confirmation, fund release, refunds, admin operations
- * Data schemas: Zod input validation, Prisma models (Payment, Deal, StripeAccount, DealTimeline)
- */
 export const paymentsRouter = router({
   /**
-   * Create or get Stripe Connect account for current user
+   * List supported currencies with decimal precision & minimum amounts.
+   */
+  getSupportedCurrencies: publicProcedure.query(() => {
+    return getSupportedCurrencies();
+  }),
+
+  /**
+   * Preview platform fee breakdown for a deal amount/currency/feePayer.
+   */
+  calculateFeePreview: protectedProcedure
+    .input(
+      z.object({
+        amountCents: z.number().int().positive(),
+        currency: z.string().length(3).refine((c) => Currency.isSupported(c), {
+          message: 'Unsupported currency',
+        }),
+        feePayer: z.enum(['BUYER', 'SELLER', 'SPLIT']).default('BUYER'),
+        categoryId: z.string().uuid().optional(),
+      })
+    )
+    .query(async ({ input }) => {
+      const breakdown = await calculateFee({
+        amountCents: BigInt(input.amountCents),
+        currency: input.currency,
+        feePayer: input.feePayer,
+        categoryId: input.categoryId,
+      });
+
+      return {
+        amountCents: breakdown.amountCents.toString(),
+        currency: breakdown.currency,
+        feePayer: breakdown.feePayer,
+        platformFeeCents: breakdown.platformFeeCents.toString(),
+        buyerFeeCents: breakdown.buyerFeeCents.toString(),
+        sellerFeeCents: breakdown.sellerFeeCents.toString(),
+        buyerChargeCents: breakdown.buyerChargeCents.toString(),
+        sellerNetCents: breakdown.sellerNetCents.toString(),
+        ruleId: breakdown.ruleId,
+        ruleName: breakdown.ruleName,
+      };
+    }),
+
+  /**
+   * Create or retrieve Stripe Connect account for the current seller.
    */
   createConnectAccount: protectedProcedure
     .input(
       z.object({
-        country: z.string().default('US'),
+        country: z.string().length(2).default('US'),
+        accountType: z.enum(['EXPRESS', 'STANDARD']).default('EXPRESS'),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const user = ctx.session.user;
       const account = await paymentService.createConnectAccount(
-        user.id,
-        user.email,
-        input.country
+        ctx.user.id,
+        ctx.user.email,
+        input.country,
+        input.accountType
       );
       return { accountId: account.id };
     }),
 
   /**
-   * Get Connect account onboarding link
+   * Generate Stripe Connect onboarding link (origin-validated).
    */
   getOnboardingLink: protectedProcedure
     .input(
@@ -43,9 +93,8 @@ export const paymentsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const user = ctx.session.user;
       const dbAccount = await ctx.prisma.stripeAccount.findUnique({
-        where: { userId: user.id },
+        where: { userId: ctx.user.id },
       });
 
       if (!dbAccount) {
@@ -61,24 +110,22 @@ export const paymentsRouter = router({
         input.returnUrl
       );
 
-      return { url: accountLink.url };
+      return { url: accountLink.url, expiresAt: accountLink.expires_at };
     }),
 
   /**
-   * Get current user's Connect account status
+   * Retrieve & live-sync current user's Connect account status.
    */
   getAccountStatus: protectedProcedure.query(async ({ ctx }) => {
-    const user = ctx.session.user;
-    return paymentService.getAccountStatus(user.id);
+    return paymentService.getAccountStatus(ctx.user.id);
   }),
 
   /**
-   * Get Express Dashboard link for seller
+   * Get Express Dashboard login link for seller.
    */
   getDashboardLink: protectedProcedure.mutation(async ({ ctx }) => {
-    const user = ctx.session.user;
     const dbAccount = await ctx.prisma.stripeAccount.findUnique({
-      where: { userId: user.id },
+      where: { userId: ctx.user.id },
     });
 
     if (!dbAccount) {
@@ -93,42 +140,30 @@ export const paymentsRouter = router({
   }),
 
   /**
-   * Create PaymentIntent for a deal (buyer initiates payment)
+   * Create (or reuse) a manual-capture PaymentIntent for a deal.
    */
   createPaymentIntent: protectedProcedure
     .input(
       z.object({
-        dealId: z.string().cuid(),
+        dealId: z.string().uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const user = ctx.session.user;
-
       const deal = await ctx.prisma.deal.findUnique({
         where: { id: input.dealId },
         include: {
-          agreement: true,
-          buyer: true,
-          seller: true,
+          agreements: { orderBy: { version: 'desc' }, take: 1 },
         },
       });
 
       if (!deal) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: 'Deal not found',
-        });
+        throw new TRPCError({ code: 'NOT_FOUND', message: 'Deal not found' });
       }
 
-      // Verify user is the buyer
-      if (deal.buyerId !== user.id) {
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: 'Only the buyer can initiate payment',
-        });
+      if (deal.buyerId !== ctx.user.id) {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the buyer can initiate payment' });
       }
 
-      // Verify deal is in correct state
       if (deal.state !== 'ACCEPTED' && deal.state !== 'PAYMENT_PENDING') {
         throw new TRPCError({
           code: 'BAD_REQUEST',
@@ -136,70 +171,77 @@ export const paymentsRouter = router({
         });
       }
 
-      // Verify agreement is fully accepted
-      if (!deal.agreement?.buyerAccepted || !deal.agreement?.sellerAccepted) {
+      const latestAgreement = deal.agreements[0];
+      if (!latestAgreement?.buyerAccepted || !latestAgreement?.sellerAccepted) {
         throw new TRPCError({
           code: 'BAD_REQUEST',
           message: 'Both parties must accept the agreement before payment',
         });
       }
 
-      // Get platform fee from config
-      const config = getConfig();
-      const platformFeePercent = config.platform.feePercent;
-
-      const paymentIntent = await paymentService.createPaymentIntent({
+      const { paymentIntent, fee, paymentId, reused } = await paymentService.createPaymentIntent({
         dealId: deal.id,
         amountCents: deal.amountCents,
         currency: deal.currency,
+        feePayer: deal.feePayer,
         buyerId: deal.buyerId,
         sellerId: deal.sellerId,
-        applicationFeePercent: platformFeePercent,
-        metadata: {
-          dealTitle: deal.title,
-        },
       });
 
-      // Update deal state to PAYMENT_PENDING
-      await ctx.prisma.deal.update({
-        where: { id: deal.id },
-        data: { state: 'PAYMENT_PENDING' },
-      });
+      if (!reused) {
+        await ctx.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+          await tx.deal.update({
+            where: { id: deal.id },
+            data: { state: 'PAYMENT_PENDING', platformFeeCents: fee.platformFeeCents },
+          });
 
-      await ctx.prisma.dealTimeline.create({
-        data: {
-          dealId: deal.id,
-          eventType: 'PAYMENT_INITIATED',
-          metadata: { paymentIntentId: paymentIntent.id },
-        },
-      });
+          await tx.dealTimelineEvent.create({
+            data: {
+              dealId: deal.id,
+              eventType: 'PAYMENT_INITIATED',
+              eventData: {
+                paymentId,
+                paymentIntentId: paymentIntent.id,
+                platformFeeCents: fee.platformFeeCents.toString(),
+                buyerChargeCents: fee.buyerChargeCents.toString(),
+              },
+            },
+          });
+        });
+      }
 
       return {
+        paymentId,
         clientSecret: paymentIntent.client_secret,
         paymentIntentId: paymentIntent.id,
+        reused,
+        fee: {
+          platformFeeCents: fee.platformFeeCents.toString(),
+          buyerFeeCents: fee.buyerFeeCents.toString(),
+          sellerFeeCents: fee.sellerFeeCents.toString(),
+          buyerChargeCents: fee.buyerChargeCents.toString(),
+          sellerNetCents: fee.sellerNetCents.toString(),
+        },
       };
     }),
 
   /**
-   * Confirm payment (buyer submits payment method)
+   * Confirm a PaymentIntent with a client-tokenized PaymentMethod ID.
    */
   confirmPayment: protectedProcedure
     .input(
       z.object({
-        paymentIntentId: z.string(),
-        paymentMethodId: z.string(),
+        paymentIntentId: z.string().startsWith('pi_'),
+        paymentMethodId: z.string().startsWith('pm_'),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const user = ctx.session.user;
-
-      // Verify payment belongs to user
-      const payment = await ctx.prisma.payment.findUnique({
-        where: { stripePaymentIntentId: input.paymentIntentId },
+      const payment = await ctx.prisma.payment.findFirst({
+        where: { provider: 'STRIPE', providerPaymentId: input.paymentIntentId },
         include: { deal: true },
       });
 
-      if (!payment || payment.deal.buyerId !== user.id) {
+      if (!payment || payment.deal.buyerId !== ctx.user.id) {
         throw new TRPCError({
           code: 'FORBIDDEN',
           message: 'Not authorized to confirm this payment',
@@ -214,41 +256,27 @@ export const paymentsRouter = router({
       return {
         status: paymentIntent.status,
         clientSecret: paymentIntent.client_secret,
+        nextAction: paymentIntent.next_action ?? null,
       };
     }),
 
   /**
-   * Release funds to seller (buyer accepts delivery)
+   * Release escrowed funds to seller (buyer accepts delivery).
    */
   releaseFunds: protectedProcedure
     .input(
       z.object({
-        dealId: z.string().cuid(),
+        dealId: z.string().uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const user = ctx.session.user;
-
-      const deal = await ctx.prisma.deal.findUnique({
-        where: { id: input.dealId },
-      });
-
+      const deal = await ctx.prisma.deal.findUnique({ where: { id: input.dealId } });
       if (!deal) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: 'Deal not found',
-        });
+        throw new TRPCError({ code: 'NOT_FOUND', message: 'Deal not found' });
       }
-
-      // Verify user is the buyer
-      if (deal.buyerId !== user.id) {
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: 'Only the buyer can release funds',
-        });
+      if (deal.buyerId !== ctx.user.id) {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the buyer can release funds' });
       }
-
-      // Verify deal is in DELIVERED state
       if (deal.state !== 'DELIVERED') {
         throw new TRPCError({
           code: 'BAD_REQUEST',
@@ -256,44 +284,28 @@ export const paymentsRouter = router({
         });
       }
 
-      await paymentService.releaseFunds(deal.id);
-
-      return { success: true };
+      const { payoutId } = await paymentService.releaseFunds(deal.id, ctx.user.id);
+      return { success: true, payoutId };
     }),
 
   /**
-   * Request refund (buyer requests refund before delivery)
+   * Request refund / cancel payment hold (buyer only, before delivery accepted).
    */
   requestRefund: protectedProcedure
     .input(
       z.object({
-        dealId: z.string().cuid(),
-        reason: z.string().optional(),
+        dealId: z.string().uuid(),
+        reason: z.string().max(500).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const user = ctx.session.user;
-
-      const deal = await ctx.prisma.deal.findUnique({
-        where: { id: input.dealId },
-      });
-
+      const deal = await ctx.prisma.deal.findUnique({ where: { id: input.dealId } });
       if (!deal) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: 'Deal not found',
-        });
+        throw new TRPCError({ code: 'NOT_FOUND', message: 'Deal not found' });
       }
-
-      // Verify user is the buyer
-      if (deal.buyerId !== user.id) {
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: 'Only the buyer can request a refund',
-        });
+      if (deal.buyerId !== ctx.user.id) {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the buyer can request a refund' });
       }
-
-      // Can only refund if payment is authorized but not released
       if (!['PAYMENT_AUTHORIZED', 'IN_PROGRESS'].includes(deal.state)) {
         throw new TRPCError({
           code: 'BAD_REQUEST',
@@ -301,97 +313,67 @@ export const paymentsRouter = router({
         });
       }
 
-      await paymentService.cancelPayment(
-        (await paymentService.getPaymentByDeal(deal.id))!.stripePaymentIntentId
-      );
-
-      await ctx.prisma.deal.update({
-        where: { id: deal.id },
-        data: { state: 'REFUNDED' },
+      const result = await paymentService.refundOrCancelPayment(deal.id, {
+        reason: input.reason,
+        initiatedBy: ctx.user.id,
       });
-
-      await ctx.prisma.dealTimeline.create({
-        data: {
-          dealId: deal.id,
-          eventType: 'REFUND_REQUESTED',
-          metadata: { reason: input.reason },
-        },
-      });
-
-      return { success: true };
-    }),
-
-  /**
-   * Get payment details for a deal
-   */
-  getPayment: protectedProcedure
-    .input(
-      z.object({
-        dealId: z.string().cuid(),
-      })
-    )
-    .query(async ({ ctx, input }) => {
-      const user = ctx.session.user;
-
-      const deal = await ctx.prisma.deal.findUnique({
-        where: { id: input.dealId },
-      });
-
-      if (!deal) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: 'Deal not found',
-        });
-      }
-
-      // Verify user is part of the deal
-      if (deal.buyerId !== user.id && deal.sellerId !== user.id) {
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: 'Not authorized to view this payment',
-        });
-      }
-
-      const payment = await paymentService.getPaymentByDeal(deal.id);
-      if (!payment) {
-        return null;
-      }
-
       return {
-        id: payment.id,
-        amountCents: payment.amountCents,
-        currency: payment.currency,
-        status: payment.status,
-        applicationFeeCents: payment.applicationFeeCents,
-        refundedAmountCents: payment.refundedAmountCents,
-        createdAt: payment.createdAt,
-        capturedAt: payment.capturedAt,
-        releasedAt: payment.releasedAt,
+        success: true,
+        mode: result.mode,
+        amountCents: result.amountCents.toString(),
       };
     }),
 
   /**
-   * Admin: Get all payments with filters
+   * Get payment details for a deal (buyer or seller).
+   */
+  getPayment: protectedProcedure
+    .input(
+      z.object({
+        dealId: z.string().uuid(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const deal = await ctx.prisma.deal.findUnique({ where: { id: input.dealId } });
+      if (!deal) {
+        throw new TRPCError({ code: 'NOT_FOUND', message: 'Deal not found' });
+      }
+      if (deal.buyerId !== ctx.user.id && deal.sellerId !== ctx.user.id) {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'Not authorized to view this payment' });
+      }
+
+      const payment = await paymentService.getPaymentByDeal(deal.id);
+      if (!payment) return null;
+
+      return paymentService.serializePayment(payment);
+    }),
+
+  /**
+   * Seller payout history.
+   */
+  getMyPayouts: protectedProcedure
+    .input(z.object({ limit: z.number().int().min(1).max(100).default(20) }).optional())
+    .query(async ({ ctx, input }) => {
+      return getSellerPayouts(ctx.user.id, input?.limit ?? 20);
+    }),
+
+  /**
+   * Admin: list payments with cursor pagination and filters.
    */
   listPayments: adminProcedure
     .input(
       z.object({
-        limit: z.number().min(1).max(100).default(20),
-        cursor: z.string().optional(),
-        status: z.string().optional(),
-        dealId: z.string().optional(),
+        limit: z.number().int().min(1).max(100).default(20),
+        cursor: z.string().uuid().optional(),
+        state: z.nativeEnum(PaymentState).optional(),
+        dealId: z.string().uuid().optional(),
       })
     )
     .query(async ({ ctx, input }) => {
-      const where: any = {};
-
-      if (input.status) {
-        where.status = input.status;
-      }
-
-      if (input.dealId) {
-        where.dealId = input.dealId;
-      }
+      const where: Prisma.PaymentWhereInput = {
+        ...(input.state ? { state: input.state } : {}),
+        ...(input.dealId ? { dealId: input.dealId } : {}),
+      };
 
       const payments = await ctx.prisma.payment.findMany({
         where,
@@ -402,7 +384,6 @@ export const paymentsRouter = router({
           deal: {
             select: {
               id: true,
-              title: true,
               state: true,
               buyer: { select: { id: true, email: true } },
               seller: { select: { id: true, email: true } },
@@ -413,82 +394,106 @@ export const paymentsRouter = router({
 
       let nextCursor: string | undefined;
       if (payments.length > input.limit) {
-        const nextItem = payments.pop();
-        nextCursor = nextItem!.id;
+        nextCursor = payments.pop()!.id;
       }
 
       return {
-        items: payments,
+        items: payments.map((p: (typeof payments)[number]) => ({
+          ...paymentService.serializePayment(p),
+          deal: p.deal,
+        })),
         nextCursor,
       };
     }),
 
   /**
-   * Admin: Manually release funds (for dispute resolution)
+   * Admin: manually release funds (e.g., dispute resolved in seller favor).
    */
   adminReleaseFunds: adminProcedure
-    .input(
-      z.object({
-        dealId: z.string().cuid(),
-      })
-    )
+    .input(z.object({ dealId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const deal = await ctx.prisma.deal.findUnique({
-        where: { id: input.dealId },
-      });
+      const { payoutId } = await paymentService.releaseFunds(input.dealId, ctx.user.id);
 
-      if (!deal) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: 'Deal not found',
-        });
-      }
-
-      await paymentService.releaseFunds(deal.id);
-
-      await ctx.prisma.dealTimeline.create({
+      await ctx.prisma.auditLog.create({
         data: {
-          dealId: deal.id,
-          eventType: 'ADMIN_FUNDS_RELEASED',
-          metadata: { adminId: ctx.session.user.id },
+          userId: ctx.user.id,
+          action: 'ADMIN_FUNDS_RELEASED',
+          resource: 'DEAL',
+          resourceId: input.dealId,
+          metadata: { payoutId },
         },
       });
 
-      return { success: true };
+      return { success: true, payoutId };
     }),
 
   /**
-   * Admin: Process dispute refund
+   * Admin: process full or partial dispute refund.
    */
   adminDisputeRefund: adminProcedure
     .input(
       z.object({
-        dealId: z.string().cuid(),
-        amountCents: z.number().optional(),
+        dealId: z.string().uuid(),
+        amountCents: z.number().int().positive().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const deal = await ctx.prisma.deal.findUnique({
-        where: { id: input.dealId },
-      });
+      const result = await paymentService.disputeRefund(input.dealId, input.amountCents, ctx.user.id);
 
-      if (!deal) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: 'Deal not found',
-        });
-      }
-
-      await paymentService.disputeRefund(deal.id, input.amountCents);
-
-      await ctx.prisma.dealTimeline.create({
+      await ctx.prisma.auditLog.create({
         data: {
-          dealId: deal.id,
-          eventType: 'ADMIN_DISPUTE_REFUND',
-          metadata: { adminId: ctx.session.user.id, amountCents: input.amountCents },
+          userId: ctx.user.id,
+          action: 'ADMIN_DISPUTE_REFUND',
+          resource: 'DEAL',
+          resourceId: input.dealId,
+          metadata: { mode: result.mode, amountCents: result.amountCents.toString() },
         },
       });
 
-      return { success: true };
+      return {
+        success: true,
+        mode: result.mode,
+        amountCents: result.amountCents.toString(),
+      };
+    }),
+
+  /**
+   * Admin: list active/historical Stripe chargebacks.
+   */
+  listChargebacks: adminProcedure
+    .input(
+      z.object({
+        limit: z.number().int().min(1).max(100).default(20),
+        cursor: z.string().uuid().optional(),
+      })
+    )
+    .query(async ({ input }) => {
+      return listChargebacks(input);
+    }),
+
+  /**
+   * Admin: submit chargeback representment evidence to Stripe.
+   */
+  submitChargebackEvidence: adminProcedure
+    .input(
+      z.object({
+        disputeId: z.string().uuid(),
+        submit: z.boolean().default(true),
+        uncategorizedText: z.string().max(20000).optional(),
+        serviceDocumentation: z.string().max(20000).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      return submitChargebackEvidence({
+        disputeId: input.disputeId,
+        adminId: ctx.user.id,
+        submit: input.submit,
+        evidenceOverrides: {
+          ...(input.uncategorizedText ? { uncategorized_text: input.uncategorizedText } : {}),
+          ...(input.serviceDocumentation
+            ? { service_documentation: input.serviceDocumentation }
+            : {}),
+        },
+      });
     }),
 });

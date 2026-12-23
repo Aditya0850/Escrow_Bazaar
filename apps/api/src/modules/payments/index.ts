@@ -1,56 +1,128 @@
-import Stripe from 'stripe';
-import { prisma } from '../../shared/infrastructure/database';
-import { TRPCError } from '@trpc/server';
-import { env } from '../../config/schema';
-import { DealState, PaymentStatus, Prisma } from '@prisma/client';
-
 /**
- * PaymentService - Handles all Stripe Connect payment operations for escrow
+ * PaymentService - Core Stripe Connect escrow operations
  *
- * Importers: payments router, deals module, webhook handler
- * Stripe API: PaymentIntents, Connect Accounts, Webhooks, Transfers, Refunds
- * Prisma models: Payment, StripeAccount, Deal, DealTimeline
+ * Aligned with prisma/schema.prisma (UUIDs, BigInt minor units, PaymentState,
+ * StripeAccount, FeeRule, LedgerEntry, Payout, DealTimelineEvent, WebhookEvent).
  */
-export class PaymentService {
-  private stripe: Stripe;
 
-  constructor() {
-    this.stripe = new Stripe(env.STRIPE_SECRET_KEY, {
-      apiVersion: '2024-12-18.acacia',
-      typescript: true,
-    });
+import Stripe from 'stripe';
+import { TRPCError } from '@trpc/server';
+import {
+  FeePayer,
+  PaymentState,
+  Prisma,
+  StripeAccountStatus,
+  StripeAccountType,
+} from '../../generated/prisma';
+import { Currency, toStripeAmount } from '@escrow-pigeon/shared';
+import { prisma } from '../../shared/infrastructure/database';
+import { getConfig } from '../../config/schema';
+import {
+  buildIdempotencyKey,
+  extractStripeId,
+  getStripeClient,
+  isSafeRedirectUrl,
+} from './stripe-client';
+import { calculateFee, FeeBreakdown } from './fees';
+import { appendLedgerEntry } from './ledger';
+import { schedulePayoutForPayment } from './payouts';
+import { deriveStripeAccountStatus, handleStripeWebhookEvent } from './webhooks';
+
+export interface SerializedPayment {
+  id: string;
+  dealId: string;
+  provider: string;
+  providerPaymentId: string;
+  amountCents: string;
+  applicationFeeCents: string;
+  refundedAmountCents: string;
+  currency: string;
+  state: PaymentState;
+  stripeAccountId: string | null;
+  stripeChargeId: string | null;
+  stripeTransferId: string | null;
+  authorizedAt: Date | null;
+  capturedAt: Date | null;
+  releasedAt: Date | null;
+  refundedAt: Date | null;
+  failedAt: Date | null;
+  failureReason: string | null;
+  createdAt: Date;
+}
+
+export interface ConnectAccountStatusResult {
+  accountId: string | null;
+  accountType: StripeAccountType | null;
+  status: StripeAccountStatus | null;
+  onboardingComplete: boolean;
+  chargesEnabled: boolean;
+  payoutsEnabled: boolean;
+  disabledReason: string | null;
+  currentlyDue: string[];
+  eventuallyDue: string[];
+}
+
+export class PaymentService {
+  private get stripe(): Stripe {
+    return getStripeClient();
   }
 
   /**
-   * Create a Stripe Connect account for a user (seller)
+   * Create or retrieve a Stripe Connect account for a seller.
    */
-  async createConnectAccount(userId: string, email: string, country: string = 'US'): Promise<Stripe.Account> {
-    const existingAccount = await prisma.stripeAccount.findUnique({
+  async createConnectAccount(
+    userId: string,
+    email: string,
+    country: string = 'US',
+    accountType: StripeAccountType = 'EXPRESS'
+  ): Promise<Stripe.Account> {
+    const existing = await prisma.stripeAccount.findUnique({
       where: { userId },
     });
 
-    if (existingAccount) {
-      return this.stripe.accounts.retrieve(existingAccount.stripeAccountId);
+    if (existing) {
+      return this.stripe.accounts.retrieve(existing.stripeAccountId);
     }
 
-    const account = await this.stripe.accounts.create({
-      type: 'express',
-      email,
-      country,
-      capabilities: {
-        card_payments: { requested: true },
-        transfers: { requested: true },
-      },
-      business_type: 'individual',
-      metadata: { userId },
-    });
+    const normalizedCountry = country.trim().toUpperCase();
+    const idempotencyKey = buildIdempotencyKey('connect_account', userId, normalizedCountry, accountType);
+
+    const createParams: Stripe.AccountCreateParams =
+      accountType === 'STANDARD'
+        ? {
+            type: 'standard',
+            email,
+            country: normalizedCountry,
+            metadata: { userId },
+          }
+        : {
+            type: 'express',
+            email,
+            country: normalizedCountry,
+            capabilities: {
+              card_payments: { requested: true },
+              transfers: { requested: true },
+            },
+            business_type: 'individual',
+            metadata: { userId },
+          };
+
+    const account = await this.stripe.accounts.create(createParams, { idempotencyKey });
 
     await prisma.stripeAccount.create({
       data: {
         userId,
         stripeAccountId: account.id,
-        status: 'PENDING',
-        capabilities: {},
+        accountType,
+        status: deriveStripeAccountStatus(account),
+        country: normalizedCountry,
+        defaultCurrency: (account.default_currency ?? 'usd').toUpperCase(),
+        capabilities: (account.capabilities ?? {}) as Prisma.InputJsonValue,
+        requirements: (account.requirements ?? {}) as Prisma.InputJsonValue,
+        chargesEnabled: account.charges_enabled,
+        payoutsEnabled: account.payouts_enabled,
+        detailsSubmitted: account.details_submitted,
+        disabledReason: account.requirements?.disabled_reason ?? null,
       },
     });
 
@@ -58,15 +130,26 @@ export class PaymentService {
   }
 
   /**
-   * Create an account link for onboarding
+   * Create a Stripe Connect onboarding link with open-redirect protection.
    */
   async createAccountLink(
-    accountId: string,
+    stripeAccountId: string,
     refreshUrl: string,
     returnUrl: string
   ): Promise<Stripe.AccountLink> {
+    const config = getConfig();
+    if (
+      !isSafeRedirectUrl(refreshUrl, config.appUrl) ||
+      !isSafeRedirectUrl(returnUrl, config.appUrl)
+    ) {
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: 'Onboarding redirect URLs must match the configured application origin',
+      });
+    }
+
     return this.stripe.accountLinks.create({
-      account: accountId,
+      account: stripeAccountId,
       refresh_url: refreshUrl,
       return_url: returnUrl,
       type: 'account_onboarding',
@@ -74,55 +157,78 @@ export class PaymentService {
   }
 
   /**
-   * Get Connect account status
+   * Retrieve and synchronize Connect account onboarding & payout status.
    */
-  async getAccountStatus(userId: string): Promise<{
-    account: Stripe.Account | null;
-    onboardingComplete: boolean;
-    chargesEnabled: boolean;
-    payoutsEnabled: boolean;
-  }> {
+  async getAccountStatus(userId: string): Promise<ConnectAccountStatusResult> {
     const dbAccount = await prisma.stripeAccount.findUnique({
       where: { userId },
     });
 
     if (!dbAccount) {
-      return { account: null, onboardingComplete: false, chargesEnabled: false, payoutsEnabled: false };
+      return {
+        accountId: null,
+        accountType: null,
+        status: null,
+        onboardingComplete: false,
+        chargesEnabled: false,
+        payoutsEnabled: false,
+        disabledReason: null,
+        currentlyDue: [],
+        eventuallyDue: [],
+      };
     }
 
     const account = await this.stripe.accounts.retrieve(dbAccount.stripeAccountId);
+    const derivedStatus = deriveStripeAccountStatus(account);
+    const disabledReason = account.requirements?.disabled_reason ?? null;
 
     await prisma.stripeAccount.update({
       where: { userId },
       data: {
-        status: account.details_submitted ? 'ACTIVE' : 'PENDING',
-        capabilities: account.capabilities as Prisma.InputJsonValue,
+        status: derivedStatus,
+        capabilities: (account.capabilities ?? {}) as Prisma.InputJsonValue,
+        requirements: (account.requirements ?? {}) as Prisma.InputJsonValue,
         chargesEnabled: account.charges_enabled,
         payoutsEnabled: account.payouts_enabled,
-        requirements: account.requirements as Prisma.InputJsonValue,
+        detailsSubmitted: account.details_submitted,
+        disabledReason,
       },
     });
 
     return {
-      account,
-      onboardingComplete: account.details_submitted,
+      accountId: account.id,
+      accountType: dbAccount.accountType,
+      status: derivedStatus,
+      onboardingComplete: derivedStatus === 'ACTIVE',
       chargesEnabled: account.charges_enabled,
       payoutsEnabled: account.payouts_enabled,
+      disabledReason,
+      currentlyDue: account.requirements?.currently_due ?? [],
+      eventuallyDue: account.requirements?.eventually_due ?? [],
     };
   }
 
   /**
-   * Create a PaymentIntent for escrow (manual capture = funds held)
+   * Create (or idempotently reuse) a manual-capture PaymentIntent for escrow.
    */
   async createPaymentIntent(params: {
     dealId: string;
-    amountCents: number;
+    amountCents: bigint;
     currency: string;
+    feePayer?: FeePayer;
     buyerId: string;
     sellerId: string;
-    applicationFeePercent: number;
+    categoryId?: string;
     metadata?: Record<string, string>;
-  }): Promise<Stripe.PaymentIntent> {
+  }): Promise<{ paymentIntent: Stripe.PaymentIntent; fee: FeeBreakdown; paymentId: string; reused: boolean }> {
+    const normalizedCurrency = params.currency.trim().toUpperCase();
+    if (!Currency.isSupported(normalizedCurrency)) {
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: `Unsupported currency: ${normalizedCurrency}`,
+      });
+    }
+
     const sellerAccount = await prisma.stripeAccount.findUnique({
       where: { userId: params.sellerId },
     });
@@ -130,261 +236,177 @@ export class PaymentService {
     if (!sellerAccount || !sellerAccount.chargesEnabled) {
       throw new TRPCError({
         code: 'BAD_REQUEST',
-        message: 'Seller has not completed Stripe onboarding',
+        message: 'Seller has not completed Stripe Connect onboarding',
       });
     }
 
-    const applicationFeeAmount = Math.round(
-      (params.amountCents * params.applicationFeePercent) / 100
+    const fee = await calculateFee({
+      amountCents: params.amountCents,
+      currency: normalizedCurrency,
+      feePayer: params.feePayer ?? 'BUYER',
+      categoryId: params.categoryId,
+    });
+
+    // Reuse existing active PaymentIntent for this deal if amount/currency match.
+    const existing = await prisma.payment.findFirst({
+      where: {
+        dealId: params.dealId,
+        provider: 'STRIPE',
+        state: { in: ['CREATED', 'AUTHORIZED'] },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (
+      existing &&
+      existing.amountCents === fee.buyerChargeCents &&
+      existing.currency.trim().toUpperCase() === normalizedCurrency
+    ) {
+      const pi = await this.stripe.paymentIntents.retrieve(existing.providerPaymentId);
+      if (pi.status !== 'canceled') {
+        return { paymentIntent: pi, fee, paymentId: existing.id, reused: true };
+      }
+    }
+
+    const idempotencyKey = buildIdempotencyKey(
+      'pi_create',
+      params.dealId,
+      fee.buyerChargeCents,
+      normalizedCurrency,
+      fee.applicationFeeCents
     );
 
-    const paymentIntent = await this.stripe.paymentIntents.create({
-      amount: params.amountCents,
-      currency: params.currency.toLowerCase(),
-      payment_method_types: ['card'],
-      capture_method: 'manual', // Hold funds in escrow
-      application_fee_amount: applicationFeeAmount,
-      transfer_data: {
-        destination: sellerAccount.stripeAccountId,
+    const paymentIntent = await this.stripe.paymentIntents.create(
+      {
+        amount: toStripeAmount(fee.buyerChargeCents),
+        currency: normalizedCurrency.toLowerCase(),
+        payment_method_types: ['card'],
+        capture_method: 'manual', // Hold funds in escrow
+        application_fee_amount: toStripeAmount(fee.applicationFeeCents),
+        transfer_data: {
+          destination: sellerAccount.stripeAccountId,
+        },
+        metadata: {
+          dealId: params.dealId,
+          buyerId: params.buyerId,
+          sellerId: params.sellerId,
+          feePayer: fee.feePayer,
+          platformFeeCents: fee.platformFeeCents.toString(),
+          ...params.metadata,
+        },
       },
-      metadata: {
-        dealId: params.dealId,
-        buyerId: params.buyerId,
-        sellerId: params.sellerId,
-        ...params.metadata,
-      },
-    });
+      { idempotencyKey }
+    );
 
-    await prisma.payment.create({
+    const payment = await prisma.payment.create({
       data: {
         dealId: params.dealId,
-        stripePaymentIntentId: paymentIntent.id,
-        amountCents: params.amountCents,
-        currency: params.currency,
-        status: 'REQUIRES_PAYMENT_METHOD',
-        applicationFeeCents: applicationFeeAmount,
+        provider: 'STRIPE',
+        providerPaymentId: paymentIntent.id,
+        amountCents: fee.buyerChargeCents,
+        applicationFeeCents: fee.applicationFeeCents,
+        refundedAmountCents: 0n,
+        currency: normalizedCurrency,
+        state: 'CREATED',
         stripeAccountId: sellerAccount.stripeAccountId,
+        idempotencyKey,
+        metadataJson: {
+          dealAmountCents: fee.amountCents.toString(),
+          buyerFeeCents: fee.buyerFeeCents.toString(),
+          sellerFeeCents: fee.sellerFeeCents.toString(),
+          sellerNetCents: fee.sellerNetCents.toString(),
+          feePayer: fee.feePayer,
+          feeRuleId: fee.ruleId,
+          feeRuleName: fee.ruleName,
+        },
       },
     });
 
-    return paymentIntent;
+    return { paymentIntent, fee, paymentId: payment.id, reused: false };
   }
 
   /**
-   * Confirm a PaymentIntent (buyer completes payment)
+   * Confirm a PaymentIntent using a client-tokenized PaymentMethod ID (SAQ A).
    */
   async confirmPaymentIntent(
     paymentIntentId: string,
     paymentMethodId: string
   ): Promise<Stripe.PaymentIntent> {
-    return this.stripe.paymentIntents.confirm(paymentIntentId, {
-      payment_method: paymentMethodId,
-    });
+    const idempotencyKey = buildIdempotencyKey('pi_confirm', paymentIntentId, paymentMethodId);
+    return this.stripe.paymentIntents.confirm(
+      paymentIntentId,
+      { payment_method: paymentMethodId },
+      { idempotencyKey }
+    );
   }
 
   /**
-   * Capture funds (move from authorized to captured - release to seller)
+   * Capture funds held in escrow (manual capture -> transfer to seller account).
    */
-  async capturePayment(paymentIntentId: string, amountCents?: number): Promise<Stripe.PaymentIntent> {
-    return this.stripe.paymentIntents.capture(paymentIntentId, {
-      amount_to_capture: amountCents,
-    });
+  async capturePayment(
+    paymentIntentId: string,
+    amountCents?: bigint
+  ): Promise<Stripe.PaymentIntent> {
+    const idempotencyKey = buildIdempotencyKey(
+      'pi_capture',
+      paymentIntentId,
+      amountCents?.toString() ?? 'full'
+    );
+    return this.stripe.paymentIntents.capture(
+      paymentIntentId,
+      amountCents !== undefined ? { amount_to_capture: toStripeAmount(amountCents) } : undefined,
+      { idempotencyKey }
+    );
   }
 
   /**
-   * Cancel a PaymentIntent (refund to buyer)
+   * Cancel an uncaptured PaymentIntent (releases buyer hold immediately).
    */
   async cancelPayment(paymentIntentId: string): Promise<Stripe.PaymentIntent> {
-    return this.stripe.paymentIntents.cancel(paymentIntentId);
+    const idempotencyKey = buildIdempotencyKey('pi_cancel', paymentIntentId);
+    return this.stripe.paymentIntents.cancel(paymentIntentId, undefined, { idempotencyKey });
   }
 
   /**
-   * Create a refund
+   * Create a refund on a captured payment.
    */
   async createRefund(params: {
     paymentIntentId: string;
-    amountCents?: number;
+    amountCents?: bigint;
     reason?: 'duplicate' | 'fraudulent' | 'requested_by_customer';
+    reverseTransfer?: boolean;
+    refundApplicationFee?: boolean;
     metadata?: Record<string, string>;
   }): Promise<Stripe.Refund> {
-    return this.stripe.refunds.create({
-      payment_intent: params.paymentIntentId,
-      amount: params.amountCents,
-      reason: params.reason,
-      metadata: params.metadata,
-    });
+    const idempotencyKey = buildIdempotencyKey(
+      'refund',
+      params.paymentIntentId,
+      params.amountCents?.toString() ?? 'full',
+      params.reason ?? 'requested_by_customer'
+    );
+
+    return this.stripe.refunds.create(
+      {
+        payment_intent: params.paymentIntentId,
+        amount: params.amountCents !== undefined ? toStripeAmount(params.amountCents) : undefined,
+        reason: params.reason,
+        reverse_transfer: params.reverseTransfer ?? true,
+        refund_application_fee: params.refundApplicationFee ?? false,
+        metadata: params.metadata,
+      },
+      { idempotencyKey }
+    );
   }
 
   /**
-   * Handle Stripe webhook events
+   * Delegate verified Stripe webhook events to the idempotent webhook processor.
    */
-  async handleWebhook(event: Stripe.Event): Promise<void> {
-    switch (event.type) {
-      case 'payment_intent.succeeded':
-        await this.handlePaymentSucceeded(event.data.object as Stripe.PaymentIntent);
-        break;
-      case 'payment_intent.payment_failed':
-        await this.handlePaymentFailed(event.data.object as Stripe.PaymentIntent);
-        break;
-      case 'payment_intent.canceled':
-        await this.handlePaymentCanceled(event.data.object as Stripe.PaymentIntent);
-        break;
-      case 'charge.refunded':
-        await this.handleChargeRefunded(event.data.object as Stripe.Charge);
-        break;
-      case 'account.updated':
-        await this.handleAccountUpdated(event.data.object as Stripe.Account);
-        break;
-      case 'transfer.created':
-        await this.handleTransferCreated(event.data.object as Stripe.Transfer);
-        break;
-      case 'transfer.failed':
-        await this.handleTransferFailed(event.data.object as Stripe.Transfer);
-        break;
-    }
-  }
-
-  private async handlePaymentSucceeded(paymentIntent: Stripe.PaymentIntent): Promise<void> {
-    const payment = await prisma.payment.findUnique({
-      where: { stripePaymentIntentId: paymentIntent.id },
-      include: { deal: true },
-    });
-
-    if (!payment) return;
-
-    await prisma.$transaction(async (tx) => {
-      await tx.payment.update({
-        where: { id: payment.id },
-        data: {
-          status: 'SUCCEEDED',
-          capturedAt: new Date(),
-        },
-      });
-
-      if (payment.deal.state === 'ACCEPTED' || payment.deal.state === 'PAYMENT_PENDING') {
-        await tx.deal.update({
-          where: { id: payment.dealId },
-          data: { state: 'PAYMENT_AUTHORIZED' },
-        });
-
-        await tx.dealTimeline.create({
-          data: {
-            dealId: payment.dealId,
-            eventType: 'PAYMENT_AUTHORIZED',
-            metadata: { paymentIntentId: paymentIntent.id },
-          },
-        });
-      }
-    });
-  }
-
-  private async handlePaymentFailed(paymentIntent: Stripe.PaymentIntent): Promise<void> {
-    const payment = await prisma.payment.findUnique({
-      where: { stripePaymentIntentId: paymentIntent.id },
-    });
-
-    if (!payment) return;
-
-    await prisma.payment.update({
-      where: { id: payment.id },
-      data: {
-        status: 'FAILED',
-        failureReason: paymentIntent.last_payment_error?.message,
-      },
-    });
-  }
-
-  private async handlePaymentCanceled(paymentIntent: Stripe.PaymentIntent): Promise<void> {
-    const payment = await prisma.payment.findUnique({
-      where: { stripePaymentIntentId: paymentIntent.id },
-      include: { deal: true },
-    });
-
-    if (!payment) return;
-
-    await prisma.$transaction(async (tx) => {
-      await tx.payment.update({
-        where: { id: payment.id },
-        data: { status: 'CANCELED' },
-      });
-
-      if (payment.deal.state === 'PAYMENT_AUTHORIZED') {
-        await tx.deal.update({
-          where: { id: payment.dealId },
-          data: { state: 'ACCEPTED' },
-        });
-      }
-    });
-  }
-
-  private async handleChargeRefunded(charge: Stripe.Charge): Promise<void> {
-    const payment = await prisma.payment.findUnique({
-      where: { stripePaymentIntentId: charge.payment_intent as string },
-      include: { deal: true },
-    });
-
-    if (!payment) return;
-
-    const refundAmountCents = charge.amount_refunded;
-
-    await prisma.$transaction(async (tx) => {
-      await tx.payment.update({
-        where: { id: payment.id },
-        data: {
-          status: refundAmountCents === payment.amountCents ? 'REFUNDED' : 'PARTIALLY_REFUNDED',
-          refundedAmountCents: { increment: refundAmountCents },
-        },
-      });
-
-      if (payment.deal && refundAmountCents === payment.amountCents) {
-        await tx.deal.update({
-          where: { id: payment.dealId },
-          data: { state: 'REFUNDED' },
-        });
-
-        await tx.dealTimeline.create({
-          data: {
-            dealId: payment.dealId,
-            eventType: 'PAYMENT_REFUNDED',
-            metadata: { refundAmountCents },
-          },
-        });
-      }
-    });
-  }
-
-  private async handleAccountUpdated(account: Stripe.Account): Promise<void> {
-    await prisma.stripeAccount.update({
-      where: { stripeAccountId: account.id },
-      data: {
-        status: account.details_submitted ? 'ACTIVE' : 'PENDING',
-        capabilities: account.capabilities as Prisma.InputJsonValue,
-        chargesEnabled: account.charges_enabled,
-        payoutsEnabled: account.payouts_enabled,
-        requirements: account.requirements as Prisma.InputJsonValue,
-      },
-    });
-  }
-
-  private async handleTransferCreated(transfer: Stripe.Transfer): Promise<void> {
-    const payment = await prisma.payment.findFirst({
-      where: { stripePaymentIntentId: transfer.source_transaction as string },
-    });
-
-    if (payment) {
-      await prisma.payment.update({
-        where: { id: payment.id },
-        data: { transferId: transfer.id },
-      });
-    }
-  }
-
-  private async handleTransferFailed(transfer: Stripe.Transfer): Promise<void> {
-    console.error('Transfer failed:', transfer.id, transfer.failure_message);
+  async handleWebhook(event: Stripe.Event) {
+    return handleStripeWebhookEvent(event);
   }
 
   /**
-   * Get payment by deal ID
+   * Get most recent payment for a deal.
    */
   async getPaymentByDeal(dealId: string) {
     return prisma.payment.findFirst({
@@ -394,25 +416,48 @@ export class PaymentService {
   }
 
   /**
-   * Release funds to seller (called when buyer accepts delivery)
+   * Release escrowed funds to seller:
+   * 1. Capture manual-hold PaymentIntent in Stripe
+   * 2. Atomically update Payment, Deal, Timeline, LedgerEntry(PLATFORM_FEE)
+   * 3. Schedule settlement-aware seller Payout (T+2 US / T+7 intl)
    */
-  async releaseFunds(dealId: string): Promise<void> {
+  async releaseFunds(dealId: string, actorId?: string): Promise<{ payoutId: string }> {
     const payment = await this.getPaymentByDeal(dealId);
-    if (!payment || payment.status !== 'SUCCEEDED') {
+    if (!payment) {
+      throw new TRPCError({ code: 'NOT_FOUND', message: 'Payment not found for deal' });
+    }
+
+    if (payment.state !== 'AUTHORIZED') {
       throw new TRPCError({
         code: 'BAD_REQUEST',
-        message: 'Payment not found or not in correct state',
+        message: `Cannot release funds when payment is in state ${payment.state}`,
       });
     }
 
-    await this.capturePayment(payment.stripePaymentIntentId);
+    const deal = await prisma.deal.findUnique({
+      where: { id: dealId },
+      include: { seller: { include: { stripeAccount: true } } },
+    });
+    if (!deal) {
+      throw new TRPCError({ code: 'NOT_FOUND', message: 'Deal not found' });
+    }
 
-    await prisma.$transaction(async (tx) => {
+    const captured = await this.capturePayment(payment.providerPaymentId);
+    const chargeId = extractStripeId(captured.latest_charge);
+    const now = new Date();
+
+    const sellerCountry = deal.seller.stripeAccount?.country ?? 'US';
+    const stripeAccountId = payment.stripeAccountId ?? deal.seller.stripeAccount?.stripeAccountId ?? '';
+    const netSellerCents = payment.amountCents - payment.applicationFeeCents;
+
+    const payout = await prisma.$transaction(async (tx) => {
       await tx.payment.update({
         where: { id: payment.id },
         data: {
-          status: 'RELEASED',
-          releasedAt: new Date(),
+          state: 'RELEASED',
+          capturedAt: payment.capturedAt ?? now,
+          releasedAt: now,
+          stripeChargeId: payment.stripeChargeId ?? chargeId,
         },
       });
 
@@ -421,42 +466,244 @@ export class PaymentService {
         data: { state: 'RELEASED' },
       });
 
-      await tx.dealTimeline.create({
+      if (payment.applicationFeeCents > 0n) {
+        await appendLedgerEntry(tx, {
+          dealId,
+          paymentId: payment.id,
+          entryType: 'PLATFORM_FEE',
+          amountCents: payment.applicationFeeCents,
+          currency: payment.currency,
+          description: 'Platform escrow fee recognized on release',
+          metadata: { paymentIntentId: payment.providerPaymentId },
+        });
+      }
+
+      const scheduled = await schedulePayoutForPayment(tx, {
+        dealId,
+        sellerId: deal.sellerId,
+        paymentId: payment.id,
+        amountCents: payment.amountCents,
+        feeCents: payment.applicationFeeCents,
+        netCents: netSellerCents > 0n ? netSellerCents : 0n,
+        currency: payment.currency,
+        sellerCountry,
+        stripeAccountId,
+        fromDate: now,
+      });
+
+      await tx.dealTimelineEvent.create({
         data: {
           dealId,
           eventType: 'FUNDS_RELEASED',
-          metadata: { paymentIntentId: payment.stripePaymentIntentId },
+          eventData: {
+            paymentIntentId: payment.providerPaymentId,
+            payoutId: scheduled.id,
+            actorId: actorId ?? null,
+          },
         },
       });
+
+      return scheduled;
     });
+
+    try {
+      await prisma.notification.create({
+        data: {
+          userId: deal.sellerId,
+          type: 'FUNDS_RELEASED',
+          title: 'Funds Released',
+          body: 'Buyer accepted delivery. Your payout has been scheduled.',
+          dataJson: { dealId, payoutId: payout.id },
+        },
+      });
+    } catch (err) {
+      console.warn('[payments] Failed to send funds released notification:', err);
+    }
+
+    return { payoutId: payout.id };
   }
 
   /**
-   * Initiate dispute refund (called when dispute resolved in buyer's favor)
+   * Safely refund or cancel a deal's payment:
+   * - If uncaptured (AUTHORIZED): cancels hold (full refund) or rejects partial with clear error.
+   * - If captured/released/partially refunded: validates remaining balance and issues refund.
    */
-  async disputeRefund(dealId: string, amountCents?: number): Promise<void> {
+  async refundOrCancelPayment(
+    dealId: string,
+    params: {
+      amountCents?: bigint;
+      reason?: string;
+      initiatedBy?: string;
+      refundApplicationFee?: boolean;
+    } = {}
+  ): Promise<{ mode: 'canceled' | 'refunded'; amountCents: bigint }> {
     const payment = await this.getPaymentByDeal(dealId);
-    if (!payment || payment.status !== 'SUCCEEDED') {
+    if (!payment) {
+      throw new TRPCError({ code: 'NOT_FOUND', message: 'Payment not found for deal' });
+    }
+
+    if (payment.state === 'DISPUTED') {
       throw new TRPCError({
         code: 'BAD_REQUEST',
-        message: 'Payment not found or not in correct state',
+        message: 'Cannot refund a payment with an active chargeback dispute',
+      });
+    }
+
+    if (payment.state === 'AUTHORIZED') {
+      if (params.amountCents !== undefined && params.amountCents < payment.amountCents) {
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message:
+            'Partial refund is not supported while funds are only authorized; cancel full hold or capture reduced amount first',
+        });
+      }
+
+      await this.cancelPayment(payment.providerPaymentId);
+
+      await prisma.$transaction(async (tx) => {
+        await tx.payment.update({
+          where: { id: payment.id },
+          data: {
+            state: 'VOIDED',
+            refundedAt: new Date(),
+          },
+        });
+
+        await tx.deal.update({
+          where: { id: dealId },
+          data: { state: 'REFUNDED' },
+        });
+
+        await tx.dealTimelineEvent.create({
+          data: {
+            dealId,
+            eventType: 'PAYMENT_VOIDED',
+            eventData: {
+              paymentIntentId: payment.providerPaymentId,
+              reason: params.reason ?? 'refund_requested',
+              initiatedBy: params.initiatedBy ?? null,
+            },
+          },
+        });
+      });
+
+      return { mode: 'canceled', amountCents: payment.amountCents };
+    }
+
+    if (
+      payment.state !== 'CAPTURED' &&
+      payment.state !== 'RELEASED' &&
+      payment.state !== 'PARTIALLY_REFUNDED'
+    ) {
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: `Cannot refund payment in state ${payment.state}`,
+      });
+    }
+
+    const remainingRefundable = payment.amountCents - payment.refundedAmountCents;
+    const refundAmount = params.amountCents ?? remainingRefundable;
+
+    if (refundAmount <= 0n) {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: 'Refund amount must be positive' });
+    }
+    if (refundAmount > remainingRefundable) {
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: `Refund amount (${refundAmount}) exceeds remaining refundable balance (${remainingRefundable})`,
       });
     }
 
     await this.createRefund({
-      paymentIntentId: payment.stripePaymentIntentId,
-      amountCents: amountCents || payment.amountCents,
+      paymentIntentId: payment.providerPaymentId,
+      amountCents: refundAmount,
       reason: 'requested_by_customer',
-      metadata: { dealId, reason: 'dispute_resolution' },
+      reverseTransfer: true,
+      refundApplicationFee: params.refundApplicationFee ?? false,
+      metadata: {
+        dealId,
+        reason: params.reason ?? 'refund_requested',
+        initiatedBy: params.initiatedBy ?? 'system',
+      },
+    });
+
+    // Authoritative Payment state & LedgerEntry updates happen via charge.refunded webhook;
+    // record timeline event now for auditability.
+    await prisma.dealTimelineEvent.create({
+      data: {
+        dealId,
+        eventType: 'REFUND_INITIATED',
+        eventData: {
+          paymentIntentId: payment.providerPaymentId,
+          amountCents: refundAmount.toString(),
+          reason: params.reason ?? 'refund_requested',
+          initiatedBy: params.initiatedBy ?? null,
+        },
+      },
+    });
+
+    return { mode: 'refunded', amountCents: refundAmount };
+  }
+
+  /**
+   * Convenience wrapper used by admin dispute refund endpoints.
+   */
+  async disputeRefund(dealId: string, amountCents?: number, adminId?: string) {
+    return this.refundOrCancelPayment(dealId, {
+      amountCents: amountCents !== undefined ? BigInt(amountCents) : undefined,
+      reason: 'dispute_resolution',
+      initiatedBy: adminId,
+      refundApplicationFee: true,
     });
   }
 
   /**
-   * Create Express Dashboard link for seller
+   * Create Express Dashboard login link for a seller.
    */
-  async createDashboardLink(accountId: string): Promise<string> {
-    const loginLink = await this.stripe.accounts.createLoginLink(accountId);
+  async createDashboardLink(stripeAccountId: string): Promise<string> {
+    const dbAccount = await prisma.stripeAccount.findUnique({
+      where: { stripeAccountId },
+    });
+    if (dbAccount?.accountType === 'STANDARD') {
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: 'Standard Stripe accounts access their dashboard directly at dashboard.stripe.com',
+      });
+    }
+    const loginLink = await this.stripe.accounts.createLoginLink(stripeAccountId);
     return loginLink.url;
+  }
+
+  /**
+   * Serializes a Payment Prisma record cleanly for tRPC responses.
+   */
+  serializePayment(payment: {
+    id: string;
+    dealId: string;
+    provider: string;
+    providerPaymentId: string;
+    amountCents: bigint;
+    applicationFeeCents: bigint;
+    refundedAmountCents: bigint;
+    currency: string;
+    state: PaymentState;
+    stripeAccountId: string | null;
+    stripeChargeId: string | null;
+    stripeTransferId: string | null;
+    authorizedAt: Date | null;
+    capturedAt: Date | null;
+    releasedAt: Date | null;
+    refundedAt: Date | null;
+    failedAt: Date | null;
+    failureReason: string | null;
+    createdAt: Date;
+  }): SerializedPayment {
+    return {
+      ...payment,
+      amountCents: payment.amountCents.toString(),
+      applicationFeeCents: payment.applicationFeeCents.toString(),
+      refundedAmountCents: payment.refundedAmountCents.toString(),
+    };
   }
 }
 

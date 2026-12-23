@@ -4,7 +4,7 @@
  */
 
 import { PrismaClient } from '@escrow-pigeon/api/generated/prisma';
-import { getConfig } from '../../config/schema';
+import { getConfig } from '../../../config/schema';
 
 declare global {
   var prisma: PrismaClient | undefined;

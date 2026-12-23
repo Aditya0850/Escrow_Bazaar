@@ -6,8 +6,10 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "dev": "tsx watch src/app/api/server.ts",
+    "worker:dev": "tsx watch src/workers/payout-worker.ts",
     "build": "tsc --build && tsc-alias",
     "start": "node dist/app/api/server.js",
+    "worker:start": "node dist/workers/payout-worker.js",
     "test": "vitest run --coverage",
     "test:watch": "vitest",
     "lint": "eslint src --ext .ts",
