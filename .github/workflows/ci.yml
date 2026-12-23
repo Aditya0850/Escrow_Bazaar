@@ -13,6 +13,8 @@ on:
       - 'docs/**'
       - '*.md'
       - 'prototype/**'
+  workflow_dispatch:
+    branches: ['*']
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
