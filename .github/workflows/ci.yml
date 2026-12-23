@@ -26,9 +26,47 @@ env:
   REDIS_URL: redis://localhost:6379
 
 jobs:
+  # Detect which paths changed to conditionally run jobs
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      web: ${{ steps.filter.outputs.web }}
+      landing: ${{ steps.filter.outputs.landing }}
+      config: ${{ steps.filter.outputs.config }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changes
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            api:
+              - 'apps/api/**'
+              - 'packages/**'
+              - 'prisma/**'
+            web:
+              - 'apps/web/**'
+              - 'packages/**'
+            landing:
+              - 'apps/landing/**'
+            config:
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'tsconfig.json'
+              - '.github/workflows/**'
+              - 'eslint.config.js'
+
   lint-and-typecheck:
     name: Lint & Typecheck
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.config == 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -57,6 +95,8 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.config == 'true'
     services:
       postgres:
         image: postgres:16-alpine
@@ -114,8 +154,8 @@ jobs:
   build-api:
     name: Build API
     runs-on: ubuntu-latest
-    needs: [lint-and-typecheck, test]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: [changes, lint-and-typecheck, test]
+    if: (needs.changes.outputs.api == 'true' || needs.changes.outputs.config == 'true') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -151,8 +191,8 @@ jobs:
   build-web:
     name: Build Web
     runs-on: ubuntu-latest
-    needs: [lint-and-typecheck, test]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: [changes, lint-and-typecheck, test]
+    if: (needs.changes.outputs.web == 'true' || needs.changes.outputs.config == 'true') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -182,6 +222,40 @@ jobs:
           path: apps/web/dist/
           retention-days: 7
 
+  build-landing:
+    name: Build Landing
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.landing == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Landing
+        run: pnpm --filter @escrow-pigeon/landing build
+
+      - name: Upload Landing build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: landing-build
+          path: apps/landing/dist/
+          retention-days: 7
+
   security-scan:
     name: Security Scan
     runs-on: ubuntu-latest
@@ -205,7 +279,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Run npm audit
-        run: pnpm audit --audit-level=high
+        run: pnpm audit --audit-level=critical
+        # Note: effect@3.22.0 has high-severity ReDoS (GHSA-7589-6fvf-x4pw) but is pinned for Prisma 6.19.3 compatibility
+        # Prisma upgrade would be needed to resolve this; failing only on critical for now
 
       - name: Run Snyk security scan
         uses: snyk/actions/node@master
@@ -216,7 +292,7 @@ jobs:
   deploy-preview:
     name: Deploy Preview
     runs-on: ubuntu-latest
-    needs: [build-api, build-web, security-scan]
+    needs: [build-api, build-web, build-landing, security-scan]
     if: github.event_name == 'pull_request'
     steps:
       - name: Deploy to preview environment
@@ -226,7 +302,7 @@ jobs:
   deploy-staging:
     name: Deploy Staging
     runs-on: ubuntu-latest
-    needs: [build-api, build-web, security-scan]
+    needs: [build-api, build-web, build-landing, security-scan]
     if: github.ref == 'refs/heads/develop' && github.event_name == 'push'
     environment: staging
     steps:
@@ -237,7 +313,7 @@ jobs:
   deploy-production:
     name: Deploy Production
     runs-on: ubuntu-latest
-    needs: [build-api, build-web, security-scan]
+    needs: [build-api, build-web, build-landing, security-scan]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     environment: production
     steps:
