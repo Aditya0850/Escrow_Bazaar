@@ -2,7 +2,7 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, 'pr-*']
     paths-ignore:
       - 'docs/**'
       - '*.md'
@@ -13,6 +13,7 @@ on:
       - 'docs/**'
       - '*.md'
       - 'prototype/**'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
