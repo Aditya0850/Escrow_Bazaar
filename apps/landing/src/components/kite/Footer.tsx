@@ -3,33 +3,34 @@ import { animate, motion, useInView, useMotionValue, useReducedMotion, useTransf
 import { ArrowRight } from "lucide-react";
 import { EASE_OUT } from "./data";
 import { FlyingKite, KiteMark, Magnetic } from "./ui";
+import { ROUTES } from "../../lib/paths";
 
 const LINKS = [
   {
     title: "Product",
     items: [
-      { label: "Escrow workspace", href: "/escrow" },
-      { label: "Service marketplace", href: "/marketplace" },
-      { label: "Verification tiers", href: "/verification" },
-      { label: "Multi-currency", href: "/#kt-currency" },
+      { label: "Escrow workspace", href: ROUTES.escrow() },
+      { label: "Service marketplace", href: ROUTES.marketplace() },
+      { label: "Verification tiers", href: ROUTES.verification() },
+      { label: "Multi-currency", href: ROUTES.pricing() },
     ],
   },
   {
     title: "Platform",
     items: [
-      { label: "Stripe Connect", href: "/escrow" },
-      { label: "Dispute resolution", href: "/escrow" },
-      { label: "PCI SAQ A", href: "/verification" },
-      { label: "GDPR & CCPA", href: "/verification" },
+      { label: "Stripe Connect", href: ROUTES.escrow() },
+      { label: "Dispute resolution", href: ROUTES.escrow() },
+      { label: "PCI SAQ A", href: ROUTES.verification() },
+      { label: "GDPR & CCPA", href: ROUTES.verification() },
     ],
   },
   {
     title: "Account",
     items: [
-      { label: "Log in", href: "/login" },
-      { label: "Start Basic tier", href: "/login" },
-      { label: "Pricing & tiers", href: "/#kt-pricing" },
-      { label: "FAQs", href: "/#kt-faq" },
+      { label: "Log in", href: ROUTES.login() },
+      { label: "Start Basic tier", href: ROUTES.login() },
+      { label: "Pricing & tiers", href: ROUTES.pricing() },
+      { label: "FAQs", href: ROUTES.faq() },
     ],
   },
 ];
