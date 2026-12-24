@@ -1,0 +1,11 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import BuyerDashboardPage from "../../components/buyer/BuyerDashboardPage";
+
+const title = "Buyer Dashboard — Escrow Pigeon";
+const description = "Client escrow control: track milestones in Stripe Connect custody, inspect deliverables, and release payouts.";
+---
+
+<Layout title={title} description={description}>
+  <BuyerDashboardPage client:only="react" />
+</Layout>

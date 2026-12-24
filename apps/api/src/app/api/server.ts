@@ -20,8 +20,8 @@ import { prisma } from '../../shared/infrastructure/database';
 import { disconnectPrisma } from '../../shared/infrastructure/database';
 import { disconnectRedis } from '../../shared/infrastructure/cache';
 import { lucia } from '../../modules/auth';
+import { registerOtpRoutes } from '../../modules/auth/otpMailer';
 import { paymentService } from '../../modules/payments';
-import { getStripeClient } from '../../modules/payments/stripe-client';
 
 // ============================================================================
 // Server Creation
@@ -41,8 +41,11 @@ export async function createServer() {
     ajv: { customOptions: { strict: 'log' } },
   });
 
-  // Initialize shared Stripe client
-  const stripe = getStripeClient();
+  // Initialize Stripe
+  const stripe = new Stripe(config.stripeSecretKey, {
+    apiVersion: '2024-12-18.acacia',
+    typescript: true,
+  });
 
   // Attach Stripe to server for webhook access
   (server as any).stripe = stripe;
@@ -175,6 +178,8 @@ export async function createServer() {
   // tRPC Endpoint
   // ============================================================================
 
+  registerOtpRoutes(server);
+
   await server.register(fastifyTRPCPlugin, {
     prefix: '/api/trpc',
     trpcOptions: {
@@ -196,55 +201,34 @@ export async function createServer() {
   // Webhook Endpoints
   // ============================================================================
 
-  // Encapsulate raw-body JSON parsing strictly to the Stripe webhook route so
-  // signature verification receives the exact unmodified payload bytes without
-  // affecting tRPC or other JSON endpoints.
-  await server.register(async (webhookScope) => {
-    webhookScope.addContentTypeParser(
-      'application/json',
-      { parseAs: 'buffer' },
-      (_req, body, done) => {
-        done(null, body);
-      }
-    );
+  server.post('/api/webhooks/stripe', async (request, reply) => {
+    const signature = request.headers['stripe-signature'];
+    const config = getConfig();
 
-    webhookScope.post('/api/webhooks/stripe', async (request, reply) => {
-      const signature = request.headers['stripe-signature'];
-      const webhookConfig = getConfig();
+    if (!signature || !config.stripeWebhookSecret) {
+      return reply.status(400).send({ error: 'Missing stripe signature or webhook secret' });
+    }
 
-      if (
-        !signature ||
-        Array.isArray(signature) ||
-        !webhookConfig.stripe.webhookSecret
-      ) {
-        return reply.status(400).send({ error: 'Missing stripe signature or webhook secret' });
-      }
+    let event;
 
-      if (!Buffer.isBuffer(request.body)) {
-        return reply.status(400).send({ error: 'Invalid webhook payload body' });
-      }
+    try {
+      event = server.stripe.webhooks.constructEvent(
+        request.body,
+        signature,
+        config.stripeWebhookSecret
+      );
+    } catch (err: any) {
+      console.error('Webhook signature verification failed:', err.message);
+      return reply.status(400).send({ error: `Webhook Error: ${err.message}` });
+    }
 
-      let event: Stripe.Event;
-      try {
-        event = stripe.webhooks.constructEvent(
-          request.body,
-          signature,
-          webhookConfig.stripe.webhookSecret
-        );
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : 'Invalid signature';
-        console.error('Webhook signature verification failed:', message);
-        return reply.status(400).send({ error: `Webhook Error: ${message}` });
-      }
-
-      try {
-        const result = await paymentService.handleWebhook(event);
-        return reply.send(result);
-      } catch (err: unknown) {
-        console.error('Webhook handler error:', err);
-        return reply.status(500).send({ error: 'Webhook handler failed' });
-      }
-    });
+    try {
+      await paymentService.handleWebhook(event);
+      return reply.send({ received: true });
+    } catch (err: any) {
+      console.error('Webhook handler error:', err);
+      return reply.status(500).send({ error: 'Webhook handler failed' });
+    }
   });
 
   server.post('/api/webhooks/paypal', async () => ({ received: true }));

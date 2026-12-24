@@ -9,10 +9,9 @@ import {
   useTransform,
 } from "motion/react";
 import { ArrowDown, Star } from "lucide-react";
-import { EASE_OUT } from "./data";
+import { EASE_OUT, withBase } from "./data";
 import { HoloCard } from "./HoloCard";
 import { FlyingKite, Magnetic } from "./ui";
-import { ROUTES } from "../../lib/paths";
 
 const LINES = ["Fund it.", "Deliver it.", "Release it."];
 
@@ -115,11 +114,14 @@ export function Hero() {
             transition={{ duration: 0.8, ease: EASE_OUT, delay: 0.85 }}
           >
             <Magnetic>
-              <a href={ROUTES.pricing()} className="kt-btn rounded-full bg-(--ink) px-7 py-4 text-lg font-extrabold text-(--paper)">
+              <a href={withBase("/escrow")} className="kt-btn rounded-full bg-(--ink) px-7 py-4 text-lg font-extrabold text-(--paper)">
                 Start an escrow
               </a>
             </Magnetic>
-            <a href={ROUTES.pricing()} className="kt-btn group inline-flex items-center gap-2 rounded-full bg-(--paper) px-6 py-4 text-lg font-extrabold">
+            <a href={withBase("/client/marketplace")} className="kt-btn rounded-full bg-(--mint) px-6 py-4 text-lg font-extrabold">
+              Client / Buyer Portal
+            </a>
+            <a href="#kt-invoice" className="kt-btn group inline-flex items-center gap-2 rounded-full bg-(--paper) px-6 py-4 text-lg font-extrabold">
               See the flow
               <ArrowDown className="h-5 w-5 transition-transform duration-300 group-hover:translate-y-0.5" strokeWidth={2.75} />
             </a>

@@ -15,11 +15,396 @@ export const COLORS = {
   pink: "#FF9CC5",
 };
 
+export interface SessionUser {
+  email: string;
+  tier: "Basic" | "Verified" | "Business";
+  role?: "seller" | "buyer";
+  stayLoggedIn?: boolean;
+  deviceId?: string;
+}
+
+const SESSION_KEY = "ep_session_user";
+const BUYER_SESSION_KEY = "ep_buyer_session_user";
+const TRUSTED_DEVICE_KEY = "ep_trusted_device_id";
+const DEALS_STORAGE_KEY = "ep_shared_escrows_v1";
+
+export type SharedEscrowStatus = "funded" | "delivered" | "released" | "disputed";
+
+export interface SharedEscrowDeal {
+  id: string;
+  title: string;
+  seller: string;
+  buyer: string;
+  amount: number;
+  currency: "USD" | "EUR" | "GBP" | "INR";
+  status: SharedEscrowStatus;
+  updatedAt: string;
+  deliverable: string;
+  category?: string;
+  evidence?: string;
+}
+
+export const DEFAULT_SHARED_DEALS: SharedEscrowDeal[] = [
+  {
+    id: "ESC-4021",
+    title: "Brand Motion Kit (6 Loops)",
+    seller: "Studio Nord",
+    buyer: "Nordic Ventures",
+    amount: 2400,
+    currency: "EUR",
+    status: "delivered",
+    updatedAt: "Today, 11:20",
+    deliverable: "6x 4K ProRes + Lottie JSON bundle uploaded",
+    category: "Motion",
+  },
+  {
+    id: "ESC-4019",
+    title: "Fastify + tRPC Security Audit",
+    seller: "Albion Labs",
+    buyer: "Fintech Forge",
+    amount: 1600,
+    currency: "GBP",
+    status: "funded",
+    updatedAt: "Yesterday",
+    deliverable: "Held in Stripe Connect · Due in 3 days",
+    category: "Audits",
+  },
+  {
+    id: "ESC-3998",
+    title: "Landing Page & Design System",
+    seller: "Pebble & Co",
+    buyer: "Harbor Apps",
+    amount: 1850,
+    currency: "USD",
+    status: "released",
+    updatedAt: "Dec 14",
+    deliverable: "Mutual acceptance logged · Settled in USD",
+    category: "Design",
+  },
+  {
+    id: "ESC-3984",
+    title: "Checkout Webhook Refactor",
+    seller: "Dev Raman",
+    buyer: "Kestrel Retail",
+    amount: 95000,
+    currency: "INR",
+    status: "disputed",
+    updatedAt: "Dec 12",
+    deliverable: "Evidence submitted · Platform review in progress",
+    category: "Engineering",
+    evidence: "PR #142 merged + Stripe test webhook logs attached.",
+  },
+];
+
+export function getSharedDeals(): SharedEscrowDeal[] {
+  if (typeof window === "undefined") return DEFAULT_SHARED_DEALS;
+  try {
+    const raw = window.localStorage.getItem(DEALS_STORAGE_KEY);
+    if (!raw) return DEFAULT_SHARED_DEALS;
+    const parsed = JSON.parse(raw) as SharedEscrowDeal[];
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SHARED_DEALS;
+  } catch {
+    return DEFAULT_SHARED_DEALS;
+  }
+}
+
+const SYNC_CHANNEL = "escrow_pigeon_sync";
+
+function broadcastSync(kind: "deals" | "listings") {
+  if (typeof window === "undefined") return;
+  try {
+    if ("BroadcastChannel" in window) {
+      const ch = new BroadcastChannel(SYNC_CHANNEL);
+      ch.postMessage({ kind, ts: Date.now() });
+      ch.close();
+    }
+    window.dispatchEvent(new CustomEvent("ep-sync", { detail: { kind } }));
+  } catch {
+    // ignore broadcast errors
+  }
+}
+
+export function subscribeSync(onSync: (kind: "deals" | "listings") => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === DEALS_STORAGE_KEY) onSync("deals");
+    if (e.key === LISTINGS_STORAGE_KEY) onSync("listings");
+  };
+  const onCustom = (e: Event) => {
+    const detail = (e as CustomEvent<{ kind?: "deals" | "listings" }>).detail;
+    onSync(detail?.kind ?? "deals");
+  };
+  let bc: BroadcastChannel | null = null;
+  if ("BroadcastChannel" in window) {
+    bc = new BroadcastChannel(SYNC_CHANNEL);
+    bc.onmessage = (ev) => onSync(ev.data?.kind ?? "deals");
+  }
+  window.addEventListener("storage", onStorage);
+  window.addEventListener("ep-sync", onCustom);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener("ep-sync", onCustom);
+    bc?.close();
+  };
+}
+
+export function saveSharedDeals(deals: SharedEscrowDeal[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(DEALS_STORAGE_KEY, JSON.stringify(deals));
+    broadcastSync("deals");
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export interface ServiceListing {
+  id: string;
+  title: string;
+  seller: string;
+  location: string;
+  category: string;
+  tier: "Verified" | "Business";
+  rating: number;
+  reviews: number;
+  escrowsCompleted: number;
+  turnaround: string;
+  usdPrice: number;
+  tint: string;
+  image: string;
+  deliverables: string[];
+}
+
+const LISTINGS_STORAGE_KEY = "ep_shared_listings_v1";
+
+export const DEFAULT_SERVICE_LISTINGS: ServiceListing[] = [
+  {
+    id: "l1",
+    title: "Fastify + tRPC API Architecture & Security Audit",
+    seller: "Albion Labs",
+    location: "London, UK",
+    category: "Audits",
+    tier: "Business",
+    rating: 4.98,
+    reviews: 64,
+    escrowsCompleted: 92,
+    turnaround: "5 days",
+    usdPrice: 2200,
+    tint: "var(--lilac)",
+    image: "/images/listings/api-audit.jpg",
+    deliverables: ["STRIDE threat report", "tRPC schema review", "Prisma RLS audit"],
+  },
+  {
+    id: "l2",
+    title: "Product Launch Motion Kit (6 Loops + Lottie)",
+    seller: "Studio Nord",
+    location: "Copenhagen, DK",
+    category: "Motion",
+    tier: "Verified",
+    rating: 4.95,
+    reviews: 41,
+    escrowsCompleted: 58,
+    turnaround: "7 days",
+    usdPrice: 2400,
+    tint: "var(--mint)",
+    image: "/images/listings/motion-kit.jpg",
+    deliverables: ["6 seamless 4K loops", "Lottie JSON exports", "Source After Effects files"],
+  },
+  {
+    id: "l3",
+    title: "React 18 + Tailwind Design System & UI Kit",
+    seller: "Pebble & Co",
+    location: "Austin, US",
+    category: "Design",
+    tier: "Business",
+    rating: 4.92,
+    reviews: 53,
+    escrowsCompleted: 77,
+    turnaround: "10 days",
+    usdPrice: 3100,
+    tint: "var(--butter)",
+    image: "/images/listings/design-system.jpg",
+    deliverables: ["Figma token library", "32 accessible components", "Storybook docs"],
+  },
+  {
+    id: "l4",
+    title: "Stripe Connect + Webhook Integration Sprint",
+    seller: "Dev Raman",
+    location: "Toronto, CA",
+    category: "Engineering",
+    tier: "Verified",
+    rating: 5.0,
+    reviews: 29,
+    escrowsCompleted: 34,
+    turnaround: "4 days",
+    usdPrice: 1850,
+    tint: "var(--pink)",
+    image: "/images/listings/stripe-sprint.jpg",
+    deliverables: ["Express/Standard onboarding", "Idempotent webhook handler", "Automated payout tests"],
+  },
+  {
+    id: "l5",
+    title: "Brand Identity & Editorial Illustration Pack",
+    seller: "Hana Kowalczyk",
+    location: "Warsaw, PL",
+    category: "Design",
+    tier: "Verified",
+    rating: 4.96,
+    reviews: 38,
+    escrowsCompleted: 49,
+    turnaround: "6 days",
+    usdPrice: 1450,
+    tint: "var(--paper)",
+    image: "/images/listings/brand-pack.jpg",
+    deliverables: ["12 custom vector illustrations", "Color & type spec", "SVG + PNG assets"],
+  },
+  {
+    id: "l6",
+    title: "PCI SAQ A & GDPR Readiness Assessment",
+    seller: "Vanguard Ops",
+    location: "Berlin, DE",
+    category: "Audits",
+    tier: "Business",
+    rating: 4.91,
+    reviews: 19,
+    escrowsCompleted: 27,
+    turnaround: "5 days",
+    usdPrice: 2750,
+    tint: "var(--mint)",
+    image: "/images/listings/compliance-audit.jpg",
+    deliverables: ["SAQ A compliance checklist", "DPA & CCPA gap analysis", "Remediation roadmap"],
+  },
+];
+
+export function getSharedListings(): ServiceListing[] {
+  if (typeof window === "undefined") return DEFAULT_SERVICE_LISTINGS;
+  try {
+    const raw = window.localStorage.getItem(LISTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_SERVICE_LISTINGS;
+    const parsed = JSON.parse(raw) as ServiceListing[];
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SERVICE_LISTINGS;
+  } catch {
+    return DEFAULT_SERVICE_LISTINGS;
+  }
+}
+
+export function saveSharedListings(listings: ServiceListing[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LISTINGS_STORAGE_KEY, JSON.stringify(listings));
+    broadcastSync("listings");
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getOrCreateDeviceId(): string {
+  if (typeof window === "undefined") return "server";
+  try {
+    let id = window.localStorage.getItem(TRUSTED_DEVICE_KEY);
+    if (!id) {
+      id = `dev_${Math.random().toString(36).slice(2, 10)}`;
+      window.localStorage.setItem(TRUSTED_DEVICE_KEY, id);
+    }
+    return id;
+  } catch {
+    return "device";
+  }
+}
+
+function readUser(key: string): SessionUser | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as SessionUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeUser(key: string, user: SessionUser) {
+  if (typeof window === "undefined") return;
+  try {
+    const payload = JSON.stringify({ ...user, deviceId: getOrCreateDeviceId() });
+    if (user.stayLoggedIn) {
+      window.localStorage.setItem(key, payload);
+      window.sessionStorage.removeItem(key);
+    } else {
+      window.sessionStorage.setItem(key, payload);
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function removeUser(key: string) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(key);
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export const getSessionUser = () => readUser(SESSION_KEY);
+export const setSessionUser = (user: SessionUser) => writeUser(SESSION_KEY, { ...user, role: "seller" });
+export const clearSessionUser = () => removeUser(SESSION_KEY);
+
+export const getBuyerUser = () => readUser(BUYER_SESSION_KEY);
+export const setBuyerUser = (user: SessionUser) => writeUser(BUYER_SESSION_KEY, { ...user, role: "buyer" });
+export const clearBuyerUser = () => removeUser(BUYER_SESSION_KEY);
+
+export const API_ENABLED = import.meta.env.VITE_ENABLE_API === "true";
+
+async function postOtpJson(url: string, body: Record<string, unknown>) {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Cannot reach OTP server. Run `pnpm.cmd --filter @escrow-pigeon/api otp-dev` and set GMAIL_USER & GMAIL_APP_PASSWORD in .env.");
+  }
+  const text = await res.text();
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    throw new Error(
+      data?.error ||
+        "OTP server unavailable on port 3000. Run `pnpm.cmd --filter @escrow-pigeon/api otp-dev` with GMAIL_USER & GMAIL_APP_PASSWORD in .env.",
+    );
+  }
+  return data;
+}
+
+export function sendGmailOtp(email: string, portal: "seller" | "buyer") {
+  return postOtpJson("/api/otp/send", { email, portal });
+}
+
+export function verifyGmailOtp(email: string, otp: string) {
+  return postOtpJson("/api/otp/verify", { email, otp });
+}
+
+export function withBase(path: string) {
+  const base = import.meta.env.BASE_URL || "/";
+  const cleanBase = base.endsWith("/") ? base.slice(0, -1) : base;
+  if (!path.startsWith("/")) return `${cleanBase}/${path}`;
+  return `${cleanBase}${path}`;
+}
+
 export const NAV_LINKS = [
-  { href: "/marketplace", label: "Marketplace" },
-  { href: "/escrow", label: "Escrow" },
-  { href: "/verification", label: "Verification" },
-  { href: "/#kt-pricing", label: "Tiers" },
+  { href: withBase("/marketplace"), label: "Seller Studio" },
+  { href: withBase("/escrow"), label: "Escrow" },
+  { href: withBase("/client/marketplace"), label: "Client Portal" },
+  { href: withBase("/verification"), label: "Verification" },
 ];
 
 export interface Currency {
