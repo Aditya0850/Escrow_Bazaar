@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useMotionValueEvent, useScroll } from "motion/react";
 import { Menu, X } from "lucide-react";
-import { EASE_OUT, NAV_LINKS, withBase } from "./data";
+import { EASE_OUT, NAV_LINKS, clearSessionUser, getSessionUser, withBase, type SessionUser } from "./data";
 import { KiteMark, Magnetic } from "./ui";
 
 export function Nav() {
@@ -9,6 +9,10 @@ export function Nav() {
   const [scrolled, setScrolled] = useState(false);
   const [hovered, setHovered] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [user, setUser] = useState<SessionUser | null>(null);
+  useEffect(() => {
+    setUser(getSessionUser());
+  }, []);
   useMotionValueEvent(scrollY, "change", (v) => setScrolled(v > 40));
 
   return (
@@ -50,10 +54,29 @@ export function Nav() {
           ))}
         </ul>
 
-        <div className="flex items-center gap-2">
-          <a href={withBase("/login")} className="hidden rounded-full px-4 py-2 text-[15px] font-bold underline-offset-4 hover:underline sm:block">
-            Log in
-          </a>
+          <div className="flex items-center gap-2">
+          {user ? (
+            <button
+              type="button"
+              onClick={() => {
+                clearSessionUser();
+                setUser(null);
+              }}
+              className="hidden rounded-full border-2 border-(--ink) bg-(--mint) px-3.5 py-1.5 text-[13px] font-extrabold sm:block"
+              title={`Signed in as ${user.email} — click to log out`}
+            >
+              {user.email.split("@")[0]} · Log out
+            </button>
+          ) : (
+            <>
+              <a href={withBase("/client/login")} className="hidden rounded-full border-2 border-(--ink) bg-(--butter) px-3.5 py-1.5 text-[13px] font-extrabold hover:bg-(--mint) lg:block">
+                Client Login
+              </a>
+              <a href={withBase("/login")} className="hidden rounded-full px-3.5 py-2 text-[14px] font-bold underline-offset-4 hover:underline sm:block">
+                Escrow Login
+              </a>
+            </>
+          )}
           <Magnetic>
             <a href={withBase("/escrow")} className="kt-btn rounded-full bg-(--ink) px-5 py-2.5 text-[15px] font-extrabold text-(--paper)">
               Start Escrow
@@ -97,7 +120,16 @@ export function Nav() {
                   onClick={() => setMobileOpen(false)}
                   className="block rounded-xl px-4 py-2.5 text-base font-extrabold hover:bg-(--butter)"
                 >
-                  Log in
+                  Escrow / Seller Log in
+                </a>
+              </li>
+              <li>
+                <a
+                  href={withBase("/client/login")}
+                  onClick={() => setMobileOpen(false)}
+                  className="block rounded-xl px-4 py-2.5 text-base font-extrabold hover:bg-(--mint)"
+                >
+                  Client / Buyer Log in
                 </a>
               </li>
             </ul>

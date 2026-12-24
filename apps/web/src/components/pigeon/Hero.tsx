@@ -118,6 +118,9 @@ export function Hero() {
                 Start an escrow
               </a>
             </Magnetic>
+            <a href={withBase("/client/marketplace")} className="kt-btn rounded-full bg-(--mint) px-6 py-4 text-lg font-extrabold">
+              Client / Buyer Portal
+            </a>
             <a href="#kt-invoice" className="kt-btn group inline-flex items-center gap-2 rounded-full bg-(--paper) px-6 py-4 text-lg font-extrabold">
               See the flow
               <ArrowDown className="h-5 w-5 transition-transform duration-300 group-hover:translate-y-0.5" strokeWidth={2.75} />
