@@ -4,6 +4,10 @@
  */
 
 import { vi } from 'vitest';
+import { config as dotenvConfig } from 'dotenv';
+import { resolve } from 'path';
+
+dotenvConfig({ path: resolve(__dirname, '../../../../.env') });
 
 // ============================================================================
 // Global Mocks

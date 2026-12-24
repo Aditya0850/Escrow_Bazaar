@@ -122,31 +122,6 @@ export async function createServer() {
     },
   });
 
-  // Default rate limit
-  await server.register(fastifyRateLimit, {
-    max: config.rateLimit.default.max,
-    timeWindow: config.rateLimit.default.windowMs,
-    hook: 'onRequest',
-    keyGenerator: (req: FastifyRequest) => req.ip,
-    allowList: config.nodeEnv === 'development' ? ['127.0.0.1', '::1'] : [],
-  });
-
-  // Stricter rate limit for auth endpoints
-  await server.register(fastifyRateLimit, {
-    max: config.rateLimit.auth.max,
-    timeWindow: config.rateLimit.auth.windowMs,
-    hook: 'onRequest',
-    keyGenerator: (req: FastifyRequest) => `auth:${req.ip}`,
-  });
-
-  // Stricter rate limit for payment endpoints
-  await server.register(fastifyRateLimit, {
-    max: config.rateLimit.payment.max,
-    timeWindow: config.rateLimit.payment.windowMs,
-    hook: 'onRequest',
-    keyGenerator: (req: FastifyRequest) => `payment:${req.ip}`,
-  });
-
   await server.register(fastifySwagger, {
     openapi: {
       info: {
@@ -169,83 +144,116 @@ export async function createServer() {
   });
 
   // ============================================================================
-  // tRPC Endpoint
+  // API routes with rate limiting
   // ============================================================================
-
-  registerOtpRoutes(server);
-
-  await server.register(fastifyTRPCPlugin, {
-    prefix: '/api/trpc',
-    trpcOptions: {
-      router: appRouter,
-      createContext: async (opts: { req: FastifyRequest; res: FastifyReply }) => {
-        const headers = new Headers();
-        for (const [key, value] of Object.entries(opts.req.headers)) {
-          if (value === undefined) continue;
-          headers.set(key, Array.isArray(value) ? value.join(', ') : String(value));
-        }
-        const reqId = opts.req.id ?? crypto.randomUUID();
-        return createContext({ headers, reqId });
-      },
-    },
-  });
-
-  // ============================================================================
-  // Webhook Endpoints
-  // ============================================================================
-
-  // Encapsulate raw-body JSON parsing strictly to the Stripe webhook route so
-  // signature verification receives the exact unmodified payload bytes without
-  // affecting tRPC or other JSON endpoints.
-  await server.register(async (webhookScope) => {
-    webhookScope.addContentTypeParser(
-      'application/json',
-      { parseAs: 'buffer' },
-      (_req, body, done) => {
-        done(null, body);
-      }
-    );
-
-    webhookScope.post('/api/webhooks/stripe', async (request, reply) => {
-      const signature = request.headers['stripe-signature'];
-      const webhookConfig = getConfig();
-
-      if (
-        !signature ||
-        Array.isArray(signature) ||
-        !webhookConfig.stripe.webhookSecret
-      ) {
-        return reply.status(400).send({ error: 'Missing stripe signature or webhook secret' });
-      }
-
-      if (!Buffer.isBuffer(request.body)) {
-        return reply.status(400).send({ error: 'Invalid webhook payload body' });
-      }
-
-      let event: Stripe.Event;
-      try {
-        event = stripe.webhooks.constructEvent(
-          request.body,
-          signature,
-          webhookConfig.stripe.webhookSecret
-        );
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : 'Invalid signature';
-        console.error('Webhook signature verification failed:', message);
-        return reply.status(400).send({ error: `Webhook Error: ${message}` });
-      }
-
-      try {
-        const result = await paymentService.handleWebhook(event);
-        return reply.send(result);
-      } catch (err: unknown) {
-        console.error('Webhook handler error:', err);
-        return reply.status(500).send({ error: 'Webhook handler failed' });
-      }
+  // Rate-limited routes are encapsulated so Swagger docs (/docs, /docs/static/*)
+  // served at root scope are never rate limited. API rate limits remain intact
+  // for tRPC, OTP, and webhook routes.
+  await server.register(async (api) => {
+    // Default rate limit
+    await api.register(fastifyRateLimit, {
+      max: config.rateLimit.default.max,
+      timeWindow: config.rateLimit.default.windowMs,
+      hook: 'onRequest',
+      keyGenerator: (req: FastifyRequest) => req.ip,
+      allowList: config.nodeEnv === 'development' ? ['127.0.0.1', '::1'] : [],
     });
-  });
 
-  server.post('/api/webhooks/paypal', async () => ({ received: true }));
+    // Stricter rate limit for auth endpoints
+    await api.register(fastifyRateLimit, {
+      max: config.rateLimit.auth.max,
+      timeWindow: config.rateLimit.auth.windowMs,
+      hook: 'onRequest',
+      keyGenerator: (req: FastifyRequest) => `auth:${req.ip}`,
+    });
+
+    // Stricter rate limit for payment endpoints
+    await api.register(fastifyRateLimit, {
+      max: config.rateLimit.payment.max,
+      timeWindow: config.rateLimit.payment.windowMs,
+      hook: 'onRequest',
+      keyGenerator: (req: FastifyRequest) => `payment:${req.ip}`,
+    });
+
+    // ============================================================================
+    // tRPC Endpoint
+    // ============================================================================
+
+    registerOtpRoutes(api);
+
+    await api.register(fastifyTRPCPlugin, {
+      prefix: '/api/trpc',
+      trpcOptions: {
+        router: appRouter,
+        createContext: async (opts: { req: FastifyRequest; res: FastifyReply }) => {
+          const headers = new Headers();
+          for (const [key, value] of Object.entries(opts.req.headers)) {
+            if (value === undefined) continue;
+            headers.set(key, Array.isArray(value) ? value.join(', ') : String(value));
+          }
+          const reqId = opts.req.id ?? crypto.randomUUID();
+          return createContext({ headers, reqId });
+        },
+      },
+    });
+
+    // ============================================================================
+    // Webhook Endpoints
+    // ============================================================================
+
+    // Encapsulate raw-body JSON parsing strictly to the Stripe webhook route so
+    // signature verification receives the exact unmodified payload bytes without
+    // affecting tRPC or other JSON endpoints.
+    await api.register(async (webhookScope) => {
+      webhookScope.addContentTypeParser(
+        'application/json',
+        { parseAs: 'buffer' },
+        (_req, body, done) => {
+          done(null, body);
+        }
+      );
+
+      webhookScope.post('/api/webhooks/stripe', async (request, reply) => {
+        const signature = request.headers['stripe-signature'];
+        const webhookConfig = getConfig();
+
+        if (
+          !signature ||
+          Array.isArray(signature) ||
+          !webhookConfig.stripe.webhookSecret
+        ) {
+          return reply.status(400).send({ error: 'Missing stripe signature or webhook secret' });
+        }
+
+        if (!Buffer.isBuffer(request.body)) {
+          return reply.status(400).send({ error: 'Invalid webhook payload body' });
+        }
+
+        let event: Stripe.Event;
+        try {
+          event = stripe.webhooks.constructEvent(
+            request.body,
+            signature,
+            webhookConfig.stripe.webhookSecret
+          );
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : 'Invalid signature';
+          console.error('Webhook signature verification failed:', message);
+          return reply.status(400).send({ error: `Webhook Error: ${message}` });
+        }
+
+        try {
+          const result = await paymentService.handleWebhook(event);
+          return reply.send(result);
+        } catch (err: unknown) {
+          console.error('Webhook handler error:', err);
+          return reply.status(500).send({ error: 'Webhook handler failed' });
+        }
+      });
+    });
+
+    api.post('/api/webhooks/paypal', async () => ({ received: true }));
+  });
 
   // ============================================================================
   // Health Check

@@ -39,6 +39,7 @@ export default defineConfig({
       '@escrow-pigeon/shared': path.resolve(__dirname, '../../packages/shared/src'),
       '@escrow-pigeon/ui': path.resolve(__dirname, '../../packages/ui/src'),
       '@escrow-pigeon/config': path.resolve(__dirname, '../../packages/config'),
+      '@prisma/client': path.resolve(__dirname, './src/generated/prisma'),
     },
   },
 });

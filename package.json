@@ -13,10 +13,10 @@
     "test": "pnpm --filter @escrow-pigeon/api test && pnpm --filter @escrow-pigeon/web test",
     "lint": "pnpm --filter @escrow-pigeon/api lint && pnpm --filter @escrow-pigeon/web lint",
     "typecheck": "pnpm --filter @escrow-pigeon/api typecheck && pnpm --filter @escrow-pigeon/web typecheck",
-    "db:generate": "pnpm --filter @escrow-pigeon/api db:generate",
-    "db:push": "pnpm --filter @escrow-pigeon/api db:push",
-    "db:migrate": "pnpm --filter @escrow-pigeon/api db:migrate",
-    "db:studio": "pnpm --filter @escrow-pigeon/api db:studio"
+    "db:generate": "prisma generate --schema=./prisma/schema.prisma",
+    "db:push": "prisma db push --schema=./prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev --schema=./prisma/schema.prisma",
+    "db:studio": "prisma studio --schema=./prisma/schema.prisma"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
