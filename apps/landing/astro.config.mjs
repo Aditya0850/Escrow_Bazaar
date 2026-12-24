@@ -9,8 +9,14 @@ const base = process.env.GITHUB_PAGES_BASE || "/";
 export default defineConfig({
   output: "static",
   base,
+  trailingSlash: "always",
   integrations: [react()],
   vite: {
+    base,
     plugins: [tailwindcss()],
+    build: {
+      assetsDir: `_astro`,
+      outDir: `dist${base}`,
+    },
   },
 });

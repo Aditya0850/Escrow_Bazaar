@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Building2, Check, FileCheck2, Globe, Lock, ShieldCheck, UserCheck } from "lucide-react";
 import { PageShell } from "./PageShell";
 import { Reveal, SectionKicker } from "./ui";
+import { ROUTES } from "../../lib/paths";
 
 const TIERS = [
   {
@@ -126,7 +127,7 @@ export default function VerificationPage() {
               <p className="font-black">
                 Stripe Identity flow ready for <span className="uppercase">{activeTier}</span> tier.
               </p>
-              <a href="/escrow" className="kt-btn rounded-full bg-(--ink) px-5 py-2 text-sm font-extrabold text-(--paper)">
+              <a href={ROUTES.escrow()} className="kt-btn rounded-full bg-(--ink) px-5 py-2 text-sm font-extrabold text-(--paper)">
                 Continue to Escrow Workspace
               </a>
             </div>

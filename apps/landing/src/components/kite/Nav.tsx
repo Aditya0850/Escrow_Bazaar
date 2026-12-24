@@ -2,6 +2,7 @@ import { useState } from "react";
 import { motion, useMotionValueEvent, useScroll } from "motion/react";
 import { EASE_OUT, NAV_LINKS } from "./data";
 import { KiteMark, Magnetic } from "./ui";
+import { ROUTES } from "../../lib/paths";
 
 export function Nav() {
   const { scrollY } = useScroll();
@@ -22,7 +23,7 @@ export function Nav() {
           scrolled ? "kt-sticker bg-(--paper)" : "border-[2.5px] border-transparent"
         }`}
       >
-        <a href="/" className="group flex items-center gap-2" aria-label="Escrow Pigeon home">
+        <a href={ROUTES.home()} className="group flex items-center gap-2" aria-label="Escrow Pigeon home">
           <KiteMark className="h-8 w-8 transition-transform duration-500 group-hover:-translate-y-1 group-hover:rotate-[-14deg]" />
           <span className="kt-display text-[1.5rem] leading-none">escrow pigeon</span>
         </a>
@@ -38,7 +39,7 @@ export function Nav() {
                 />
               )}
               <a
-                href={link.href}
+                href={ROUTES[link.href.replace(/^\//, '') as keyof typeof ROUTES]?.() || link.href}
                 onPointerEnter={() => setHovered(link.href)}
                 className="relative block rounded-full px-4 py-2 text-[15px] font-bold"
               >
@@ -49,11 +50,11 @@ export function Nav() {
         </ul>
 
         <div className="flex items-center gap-2">
-          <a href="/login" className="hidden rounded-full px-4 py-2 text-[15px] font-bold underline-offset-4 hover:underline sm:block">
+          <a href={ROUTES.login()} className="hidden rounded-full px-4 py-2 text-[15px] font-bold underline-offset-4 hover:underline sm:block">
             Log in
           </a>
           <Magnetic>
-            <a href="/escrow" className="kt-btn rounded-full bg-(--ink) px-5 py-2.5 text-[15px] font-extrabold text-(--paper)">
+            <a href={ROUTES.escrow()} className="kt-btn rounded-full bg-(--ink) px-5 py-2.5 text-[15px] font-extrabold text-(--paper)">
               Start Escrow
             </a>
           </Magnetic>

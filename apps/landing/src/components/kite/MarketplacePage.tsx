@@ -5,6 +5,7 @@ import { PageShell } from "./PageShell";
 import { CURRENCIES, formatMoney } from "./data";
 import { Magnetic, Reveal, SectionKicker } from "./ui";
 import { trpc } from "../../lib/trpc";
+import { ROUTES } from "../../lib/paths";
 
 interface Listing {
   id: string;
@@ -419,7 +420,7 @@ export default function MarketplacePage() {
                 <div className="mt-6 rounded-[20px] border-2 border-(--ink) bg-(--mint) p-4 text-center">
                   <p className="font-black">Draft escrow created!</p>
                   <p className="mt-1 text-sm font-bold opacity-80">Continue in your Escrow Workspace to fund via Stripe Connect.</p>
-                  <a href="/escrow" className="kt-btn mt-4 inline-block rounded-full bg-(--ink) px-6 py-3 text-sm font-extrabold text-(--paper)">
+                  <a href={ROUTES.escrow()} className="kt-btn mt-4 inline-block rounded-full bg-(--ink) px-6 py-3 text-sm font-extrabold text-(--paper)">
                     Open Escrow Workspace
                   </a>
                 </div>

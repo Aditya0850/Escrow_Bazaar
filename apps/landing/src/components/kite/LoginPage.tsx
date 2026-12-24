@@ -3,6 +3,7 @@ import { ArrowRight, Check, Eye, EyeOff, Fingerprint, KeyRound, Lock, ShieldAler
 import { PageShell } from "./PageShell";
 import { Magnetic, SectionKicker } from "./ui";
 import { trpc } from "../../lib/trpc";
+import { ROUTES } from "../../lib/paths";
 
 interface PasswordCheck {
   label: string;
@@ -202,7 +203,7 @@ export default function LoginPage() {
                   </div>
                 )}
                 <a
-                  href="/escrow"
+                  href={ROUTES.escrow()}
                   className="kt-btn mt-5 inline-flex items-center gap-2 rounded-full bg-(--ink) px-6 py-3 text-sm font-extrabold text-(--paper)"
                 >
                   Open Escrow Workspace <ArrowRight className="h-4 w-4" />
