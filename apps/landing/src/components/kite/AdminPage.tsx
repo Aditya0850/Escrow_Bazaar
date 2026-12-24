@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
-  ArrowRight,
   Check,
   Database,
   Download,
@@ -12,7 +11,6 @@ import {
   Gavel,
   KeyRound,
   Lock,
-  Mail,
   MessageSquare,
   RefreshCw,
   RotateCcw,
@@ -42,11 +40,9 @@ import {
   savePlatformUsers,
   saveSharedDeals,
   saveSharedListings,
-  sendGmailOtp,
   setAdminUser,
   subscribeSync,
   toUsdEquivalent,
-  verifyGmailOtp,
   withBase,
   type AdminUser,
   type DealInteractionMessage,
@@ -94,9 +90,6 @@ export default function AdminPage() {
   const [loginEmail, setLoginEmail] = useState("");
   const [loginCode, setLoginCode] = useState("");
   const [showPasskey, setShowPasskey] = useState(false);
-  const [otpStep, setOtpStep] = useState(false);
-  const [otpInput, setOtpInput] = useState("");
-  const [authLoading, setAuthLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const [tab, setTab] = useState<AdminTab>("overview");
@@ -241,7 +234,7 @@ export default function AdminPage() {
     });
   }, [users, userSearch, userRoleFilter]);
 
-  const handleAdminStep1 = async (e: React.FormEvent) => {
+  const handleAdminSignIn = (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
     const cleanEmail = loginEmail.trim().toLowerCase();
@@ -249,58 +242,22 @@ export default function AdminPage() {
       setLoginError("Access denied. Invalid authorized admin email or passkey.");
       return;
     }
-    setAuthLoading(true);
-    try {
-      await sendGmailOtp(cleanEmail, "admin");
-      setOtpInput("");
-      setOtpStep(true);
-    } catch (err: any) {
-      setLoginError(err?.message || "Failed to send 2FA verification OTP to admin Gmail.");
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleAdminStep2 = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError(null);
-    const cleanEmail = loginEmail.trim().toLowerCase();
-    const cleanedOtp = otpInput.replace(/\D/g, "");
-    if (cleanEmail !== ADMIN_ALLOWED_EMAIL || loginCode !== ADMIN_PASSKEY) {
-      setOtpStep(false);
-      setLoginError("Admin session expired. Please re-enter credentials.");
-      return;
-    }
-    if (cleanedOtp.length !== 6) {
-      setLoginError("Please enter the 6-digit 2FA verification code sent to your Gmail.");
-      return;
-    }
-    setAuthLoading(true);
-    try {
-      await verifyGmailOtp(cleanEmail, cleanedOtp);
-      const admin: AdminUser = {
-        email: cleanEmail,
-        name: "Platform Admin Ops",
-        role: "admin",
-        signedInAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      };
-      setAdminUser(admin);
-      setAdminState(admin);
-      setOtpStep(false);
-      setLoginCode("");
-      setOtpInput("");
-      logPlatformEvent({
-        actorRole: "admin",
-        actorName: admin.name,
-        action: "ADMIN_2FA_VERIFIED",
-        targetId: admin.email,
-        summary: "Administrator verified passkey + Gmail 2FA and entered Console",
-      });
-    } catch (err: any) {
-      setLoginError(err?.message || "Invalid or expired 2FA code. Check your Gmail and try again.");
-    } finally {
-      setAuthLoading(false);
-    }
+    const admin: AdminUser = {
+      email: cleanEmail,
+      name: "Platform Admin Ops",
+      role: "admin",
+      signedInAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    };
+    setAdminUser(admin);
+    setAdminState(admin);
+    setLoginCode("");
+    logPlatformEvent({
+      actorRole: "admin",
+      actorName: admin.name,
+      action: "ADMIN_SESSION_OPENED",
+      targetId: admin.email,
+      summary: "Administrator verified custom passkey and entered Console",
+    });
   };
 
   const adminResolveDeal = (deal: SharedEscrowDeal, nextStatus: SharedEscrowStatus, reason: string) => {
@@ -482,144 +439,63 @@ export default function AdminPage() {
             </div>
 
             <div className="kt-sticker rounded-[30px] bg-(--paper) p-6 sm:p-8">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="grid h-10 w-10 place-items-center rounded-full border-2 border-(--ink) bg-(--tang)">
-                    <Lock className="h-5 w-5" strokeWidth={2.5} />
-                  </span>
-                  <div>
-                    <p className="text-xs font-black uppercase tracking-wider opacity-60">
-                      Restricted Admin · Step {otpStep ? "2 of 2 (Gmail 2FA)" : "1 of 2 (Passkey)"}
-                    </p>
-                    <h2 className="kt-display text-2xl leading-none">
-                      {otpStep ? "Two-Step Verification" : "Restricted Access"}
-                    </h2>
-                  </div>
+              <div className="flex items-center gap-2">
+                <span className="grid h-10 w-10 place-items-center rounded-full border-2 border-(--ink) bg-(--tang)">
+                  <Lock className="h-5 w-5" strokeWidth={2.5} />
+                </span>
+                <div>
+                  <p className="text-xs font-black uppercase tracking-wider opacity-60">Restricted Admin · Passkey Gate</p>
+                  <h2 className="kt-display text-2xl leading-none">Restricted Access</h2>
                 </div>
               </div>
 
-              {otpStep ? (
-                <form onSubmit={handleAdminStep2} className="mt-6 space-y-4">
-                  <div className="rounded-2xl border-2 border-(--ink) bg-(--butter) p-4">
-                    <div className="flex items-center gap-2 text-sm font-black">
-                      <Mail className="h-4 w-4" /> Secret 2FA Code Sent
-                    </div>
-                    <p className="mt-1 text-xs font-bold opacity-80">
-                      A 6-digit security code was sent to your authorized Gmail address. Enter it below to unlock the Admin Database Console.
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-black uppercase tracking-wider">6-Digit Gmail 2FA Code</label>
+              <form onSubmit={handleAdminSignIn} className="mt-6 space-y-4">
+                <div>
+                  <label className="text-xs font-black uppercase tracking-wider">Authorized Admin Email</label>
+                  <input
+                    type="email"
+                    required
+                    autoComplete="off"
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="Enter authorized admin email"
+                    className="mt-1.5 w-full rounded-2xl border-2 border-(--ink) bg-(--paper) px-4 py-3 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-black uppercase tracking-wider">Admin Passkey</label>
+                  <div className="relative mt-1.5">
                     <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      required
-                      autoFocus
-                      value={otpInput}
-                      onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                      placeholder="000000"
-                      className="mt-1.5 w-full rounded-2xl border-2 border-(--ink) bg-(--paper) px-4 py-3.5 text-center font-mono text-2xl font-black tracking-[0.45em]"
-                    />
-                  </div>
-
-                  {loginError && (
-                    <p className="rounded-xl border-2 border-(--ink) bg-(--pink) px-3.5 py-2 text-xs font-black">{loginError}</p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={authLoading}
-                    className="kt-btn flex w-full items-center justify-center gap-2 rounded-full bg-(--tang) px-6 py-3.5 text-base font-extrabold disabled:opacity-60"
-                  >
-                    <ShieldCheck className="h-4 w-4" />
-                    {authLoading ? "Verifying 2FA..." : "Verify 2FA & Unlock Admin"}
-                  </button>
-
-                  <div className="flex items-center justify-between pt-1 text-xs font-extrabold">
-                    <button
-                      type="button"
-                      disabled={authLoading}
-                      onClick={async () => {
-                        setLoginError(null);
-                        setAuthLoading(true);
-                        try {
-                          await sendGmailOtp(loginEmail.trim().toLowerCase(), "admin");
-                        } catch (err: any) {
-                          setLoginError(err?.message || "Wait a moment before resending OTP.");
-                        } finally {
-                          setAuthLoading(false);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 underline hover:opacity-75"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" /> Resend 2FA OTP
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOtpStep(false);
-                        setOtpInput("");
-                        setLoginError(null);
-                      }}
-                      className="underline hover:opacity-75"
-                    >
-                      Back to Passkey
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <form onSubmit={handleAdminStep1} className="mt-6 space-y-4">
-                  <div>
-                    <label className="text-xs font-black uppercase tracking-wider">Authorized Admin Email</label>
-                    <input
-                      type="email"
+                      type={showPasskey ? "text" : "password"}
                       required
                       autoComplete="off"
-                      value={loginEmail}
-                      onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder="Enter authorized admin email"
-                      className="mt-1.5 w-full rounded-2xl border-2 border-(--ink) bg-(--paper) px-4 py-3 font-bold"
+                      value={loginCode}
+                      onChange={(e) => setLoginCode(e.target.value)}
+                      placeholder="Enter secret admin passkey"
+                      className="w-full rounded-2xl border-2 border-(--ink) bg-(--paper) py-3 pr-11 pl-4 font-bold"
                     />
+                    <button
+                      type="button"
+                      aria-label={showPasskey ? "Hide passkey" : "Show passkey"}
+                      onClick={() => setShowPasskey((v) => !v)}
+                      className="absolute top-1/2 right-3 -translate-y-1/2 opacity-65 hover:opacity-100"
+                    >
+                      {showPasskey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
                   </div>
-                  <div>
-                    <label className="text-xs font-black uppercase tracking-wider">Admin Passkey</label>
-                    <div className="relative mt-1.5">
-                      <input
-                        type={showPasskey ? "text" : "password"}
-                        required
-                        autoComplete="off"
-                        value={loginCode}
-                        onChange={(e) => setLoginCode(e.target.value)}
-                        placeholder="Enter secret admin passkey"
-                        className="w-full rounded-2xl border-2 border-(--ink) bg-(--paper) py-3 pr-11 pl-4 font-bold"
-                      />
-                      <button
-                        type="button"
-                        aria-label={showPasskey ? "Hide passkey" : "Show passkey"}
-                        onClick={() => setShowPasskey((v) => !v)}
-                        className="absolute top-1/2 right-3 -translate-y-1/2 opacity-65 hover:opacity-100"
-                      >
-                        {showPasskey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
+                </div>
 
-                  {loginError && (
-                    <p className="rounded-xl border-2 border-(--ink) bg-(--pink) px-3.5 py-2 text-xs font-black">{loginError}</p>
-                  )}
+                {loginError && (
+                  <p className="rounded-xl border-2 border-(--ink) bg-(--pink) px-3.5 py-2 text-xs font-black">{loginError}</p>
+                )}
 
-                  <button
-                    type="submit"
-                    disabled={authLoading}
-                    className="kt-btn flex w-full items-center justify-center gap-2 rounded-full bg-(--tang) px-6 py-3.5 text-base font-extrabold disabled:opacity-60"
-                  >
-                    <KeyRound className="h-4 w-4" />
-                    {authLoading ? "Sending 2FA Code..." : "Continue to 2-Step Verification"}
-                  </button>
-                </form>
-              )}
+                <button
+                  type="submit"
+                  className="kt-btn flex w-full items-center justify-center gap-2 rounded-full bg-(--tang) px-6 py-3.5 text-base font-extrabold"
+                >
+                  <KeyRound className="h-4 w-4" /> Unlock Admin Console
+                </button>
+              </form>
             </div>
           </div>
         </section>
