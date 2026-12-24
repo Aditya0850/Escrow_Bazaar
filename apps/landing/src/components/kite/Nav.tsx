@@ -46,7 +46,7 @@ export function Nav() {
               <a
                 href={link.href}
                 onPointerEnter={() => setHovered(link.href)}
-                className="relative block rounded-full px-4 py-2 text-[15px] font-bold"
+                className="relative block whitespace-nowrap rounded-full px-3.5 py-2 text-[14px] font-bold"
               >
                 {link.label}
               </a>

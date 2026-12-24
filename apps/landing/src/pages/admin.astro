@@ -1,0 +1,11 @@
+---
+import Layout from "../layouts/Layout.astro";
+import AdminPage from "../components/kite/AdminPage";
+
+const title = "Admin Console — Escrow Pigeon";
+const description = "Platform administration console to inspect live database tables, transactions, and Buyer-Seller deal interactions.";
+---
+
+<Layout title={title} description={description}>
+  <AdminPage client:only="react" />
+</Layout>

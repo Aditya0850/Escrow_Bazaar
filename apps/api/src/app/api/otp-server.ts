@@ -42,11 +42,14 @@ async function startOtpServer() {
 
   registerOtpRoutes(server);
 
-  server.get('/health', async () => ({
+  const healthPayload = async () => ({
     status: 'ok',
     service: 'escrow-pigeon-otp',
     gmailConfigured: Boolean(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD),
-  }));
+  });
+
+  server.get('/health', healthPayload);
+  server.get('/api/health', healthPayload);
 
   const port = Number(process.env.PORT || 3000);
   await server.listen({ port, host: '0.0.0.0' });

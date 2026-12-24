@@ -6,10 +6,12 @@ import {
   API_ENABLED,
   CURRENCIES,
   DEFAULT_SERVICE_LISTINGS,
+  addDealMessage,
   formatMoney,
   getSessionUser,
   getSharedDeals,
   getSharedListings,
+  logPlatformEvent,
   saveSharedDeals,
   saveSharedListings,
   subscribeSync,
@@ -138,6 +140,14 @@ function MarketplacePage() {
     const next = [created, ...sharedListings];
     setSharedListings(next);
     saveSharedListings(next);
+    logPlatformEvent({
+      actorRole: "seller",
+      actorName: created.seller,
+      action: "LISTING_PUBLISHED",
+      targetId: created.id,
+      summary: `Published "${created.title}" (${created.category})`,
+      amountLabel: formatMoney(created.usdPrice, "USD"),
+    });
     setNewTitle("");
     setNewDeliverables("");
     setShowPublish(false);
@@ -545,6 +555,21 @@ function MarketplacePage() {
                         },
                         ...getSharedDeals(),
                       ]);
+                      addDealMessage({
+                        dealId: id,
+                        senderRole: "seller",
+                        senderName: selected.seller,
+                        message: `Created escrow offer for "${selected.title}" (${formatMoney(amount, cur.code)}).`,
+                        type: "negotiation",
+                      });
+                      logPlatformEvent({
+                        actorRole: "seller",
+                        actorName: sellerUser.email.split("@")[0],
+                        action: "ESCROW_OFFER_SENT",
+                        targetId: id,
+                        summary: `Sent offer for "${selected.title}"`,
+                        amountLabel: formatMoney(amount, cur.code),
+                      });
                       setBookedId(selected.id);
                     }}
                     className="kt-btn rounded-full bg-(--tang) px-6 py-3 text-sm font-extrabold"

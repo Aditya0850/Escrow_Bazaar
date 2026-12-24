@@ -25,10 +25,14 @@ export interface SessionUser {
 
 const SESSION_KEY = "ep_session_user";
 const BUYER_SESSION_KEY = "ep_buyer_session_user";
+const ADMIN_SESSION_KEY = "ep_admin_session_v1";
 const TRUSTED_DEVICE_KEY = "ep_trusted_device_id";
 const DEALS_STORAGE_KEY = "ep_shared_escrows_v1";
+const USERS_STORAGE_KEY = "ep_platform_users_v1";
+const MESSAGES_STORAGE_KEY = "ep_deal_messages_v1";
+const EVENTS_STORAGE_KEY = "ep_audit_events_v1";
 
-export type SharedEscrowStatus = "funded" | "delivered" | "released" | "disputed";
+export type SharedEscrowStatus = "funded" | "delivered" | "released" | "disputed" | "refunded";
 
 export interface SharedEscrowDeal {
   id: string;
@@ -110,7 +114,9 @@ export function getSharedDeals(): SharedEscrowDeal[] {
 
 const SYNC_CHANNEL = "escrow_pigeon_sync";
 
-function broadcastSync(kind: "deals" | "listings") {
+export type SyncKind = "deals" | "listings" | "users" | "messages" | "events";
+
+function broadcastSync(kind: SyncKind) {
   if (typeof window === "undefined") return;
   try {
     if ("BroadcastChannel" in window) {
@@ -124,14 +130,17 @@ function broadcastSync(kind: "deals" | "listings") {
   }
 }
 
-export function subscribeSync(onSync: (kind: "deals" | "listings") => void): () => void {
+export function subscribeSync(onSync: (kind: SyncKind) => void): () => void {
   if (typeof window === "undefined") return () => {};
   const onStorage = (e: StorageEvent) => {
     if (e.key === DEALS_STORAGE_KEY) onSync("deals");
     if (e.key === LISTINGS_STORAGE_KEY) onSync("listings");
+    if (e.key === USERS_STORAGE_KEY) onSync("users");
+    if (e.key === MESSAGES_STORAGE_KEY) onSync("messages");
+    if (e.key === EVENTS_STORAGE_KEY) onSync("events");
   };
   const onCustom = (e: Event) => {
-    const detail = (e as CustomEvent<{ kind?: "deals" | "listings" }>).detail;
+    const detail = (e as CustomEvent<{ kind?: SyncKind }>).detail;
     onSync(detail?.kind ?? "deals");
   };
   let bc: BroadcastChannel | null = null;
@@ -356,6 +365,297 @@ export const getBuyerUser = () => readUser(BUYER_SESSION_KEY);
 export const setBuyerUser = (user: SessionUser) => writeUser(BUYER_SESSION_KEY, { ...user, role: "buyer" });
 export const clearBuyerUser = () => removeUser(BUYER_SESSION_KEY);
 
+export interface AdminUser {
+  email: string;
+  name: string;
+  role: "admin";
+  signedInAt: string;
+}
+
+export function getAdminUser(): AdminUser | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(ADMIN_SESSION_KEY);
+    return raw ? (JSON.parse(raw) as AdminUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAdminUser(user: AdminUser) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(user));
+  } catch {
+    // ignore
+  }
+}
+
+export function clearAdminUser() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(ADMIN_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export interface PlatformUserRecord {
+  id: string;
+  email: string;
+  displayName: string;
+  role: "seller" | "buyer";
+  tier: "Basic" | "Verified" | "Business";
+  kycStatus: "Verified" | "Pending" | "Suspended";
+  stripeAccountId: string;
+  location: string;
+  deviceId: string;
+  lastActiveAt: string;
+  createdAt: string;
+}
+
+export const DEFAULT_PLATFORM_USERS: PlatformUserRecord[] = [
+  { id: "usr_sel_01", email: "ops@albionlabs.co.uk", displayName: "Albion Labs", role: "seller", tier: "Business", kycStatus: "Verified", stripeAccountId: "acct_1QxAlbion92", location: "London, UK", deviceId: "dev_albion01", lastActiveAt: "2m ago", createdAt: "2026-11-04" },
+  { id: "usr_sel_02", email: "hello@studionord.dk", displayName: "Studio Nord", role: "seller", tier: "Verified", kycStatus: "Verified", stripeAccountId: "acct_1QxNord58", location: "Copenhagen, DK", deviceId: "dev_nord02", lastActiveAt: "14m ago", createdAt: "2026-11-12" },
+  { id: "usr_sel_03", email: "team@pebbleco.io", displayName: "Pebble & Co", role: "seller", tier: "Business", kycStatus: "Verified", stripeAccountId: "acct_1QxPebble77", location: "Austin, US", deviceId: "dev_pebble03", lastActiveAt: "1h ago", createdAt: "2026-11-18" },
+  { id: "usr_sel_04", email: "dev@ramanstudio.ca", displayName: "Dev Raman", role: "seller", tier: "Verified", kycStatus: "Verified", stripeAccountId: "acct_1QxRaman34", location: "Toronto, CA", deviceId: "dev_raman04", lastActiveAt: "3h ago", createdAt: "2026-11-26" },
+  { id: "usr_sel_05", email: "hana@kowalczyk.pl", displayName: "Hana Kowalczyk", role: "seller", tier: "Verified", kycStatus: "Verified", stripeAccountId: "acct_1QxHana49", location: "Warsaw, PL", deviceId: "dev_hana05", lastActiveAt: "Yesterday", createdAt: "2026-12-01" },
+  { id: "usr_sel_06", email: "audit@vanguardops.de", displayName: "Vanguard Ops", role: "seller", tier: "Business", kycStatus: "Verified", stripeAccountId: "acct_1QxVang27", location: "Berlin, DE", deviceId: "dev_vang06", lastActiveAt: "Yesterday", createdAt: "2026-12-03" },
+  { id: "usr_buy_01", email: "finance@nordicventures.eu", displayName: "Nordic Ventures", role: "buyer", tier: "Business", kycStatus: "Verified", stripeAccountId: "cus_Nv88412", location: "Stockholm, SE", deviceId: "dev_nv101", lastActiveAt: "8m ago", createdAt: "2026-11-09" },
+  { id: "usr_buy_02", email: "cto@fintechforge.co.uk", displayName: "Fintech Forge", role: "buyer", tier: "Verified", kycStatus: "Verified", stripeAccountId: "cus_Ff77319", location: "London, UK", deviceId: "dev_ff102", lastActiveAt: "42m ago", createdAt: "2026-11-20" },
+  { id: "usr_buy_03", email: "ops@harborapps.com", displayName: "Harbor Apps", role: "buyer", tier: "Verified", kycStatus: "Verified", stripeAccountId: "cus_Ha66201", location: "Seattle, US", deviceId: "dev_ha103", lastActiveAt: "Dec 14", createdAt: "2026-11-29" },
+  { id: "usr_buy_04", email: "procurement@kestrelretail.in", displayName: "Kestrel Retail", role: "buyer", tier: "Basic", kycStatus: "Pending", stripeAccountId: "cus_Kr55104", location: "Bengaluru, IN", deviceId: "dev_kr104", lastActiveAt: "Dec 12", createdAt: "2026-12-05" },
+];
+
+export function getPlatformUsers(): PlatformUserRecord[] {
+  if (typeof window === "undefined") return DEFAULT_PLATFORM_USERS;
+  try {
+    const raw = window.localStorage.getItem(USERS_STORAGE_KEY);
+    if (!raw) return DEFAULT_PLATFORM_USERS;
+    const parsed = JSON.parse(raw) as PlatformUserRecord[];
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_PLATFORM_USERS;
+  } catch {
+    return DEFAULT_PLATFORM_USERS;
+  }
+}
+
+export function savePlatformUsers(users: PlatformUserRecord[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    broadcastSync("users");
+  } catch {
+    // ignore
+  }
+}
+
+export function upsertPlatformUser(input: {
+  email: string;
+  role: "seller" | "buyer";
+  tier?: "Basic" | "Verified" | "Business";
+  location?: string;
+}) {
+  if (typeof window === "undefined") return;
+  const users = getPlatformUsers();
+  const cleanEmail = input.email.trim().toLowerCase();
+  const existing = users.find((u) => u.email.toLowerCase() === cleanEmail && u.role === input.role);
+  const nowStr = "Just now";
+  if (existing) {
+    savePlatformUsers(
+      users.map((u) =>
+        u.id === existing.id
+          ? {
+              ...u,
+              tier: input.tier ?? u.tier,
+              deviceId: getOrCreateDeviceId(),
+              lastActiveAt: nowStr,
+            }
+          : u,
+      ),
+    );
+    return;
+  }
+  const created: PlatformUserRecord = {
+    id: `usr_${input.role === "buyer" ? "buy" : "sel"}_${Date.now().toString(36)}`,
+    email: cleanEmail,
+    displayName: cleanEmail.split("@")[0],
+    role: input.role,
+    tier: input.tier ?? "Basic",
+    kycStatus: input.tier && input.tier !== "Basic" ? "Verified" : "Pending",
+    stripeAccountId: `${input.role === "buyer" ? "cus" : "acct"}_${Math.random().toString(36).slice(2, 10)}`,
+    location: input.location ?? "Remote",
+    deviceId: getOrCreateDeviceId(),
+    lastActiveAt: nowStr,
+    createdAt: new Date().toISOString().slice(0, 10),
+  };
+  savePlatformUsers([created, ...users]);
+}
+
+export interface DealInteractionMessage {
+  id: string;
+  dealId: string;
+  senderRole: "buyer" | "seller" | "admin" | "system";
+  senderName: string;
+  message: string;
+  type: "negotiation" | "payment" | "delivery" | "approval" | "dispute" | "mediation";
+  timestamp: string;
+}
+
+export const DEFAULT_DEAL_MESSAGES: DealInteractionMessage[] = [
+  { id: "msg_101", dealId: "ESC-4021", senderRole: "buyer", senderName: "Nordic Ventures", message: "Locked €2,400 in Stripe Connect for 6 seamless 4K loops + Lottie JSON exports.", type: "payment", timestamp: "Yesterday, 16:05" },
+  { id: "msg_102", dealId: "ESC-4021", senderRole: "seller", senderName: "Studio Nord", message: "Received escrow confirmation. Exporting ProRes masters and interactive JSON keyframes now.", type: "negotiation", timestamp: "Yesterday, 18:10" },
+  { id: "msg_103", dealId: "ESC-4021", senderRole: "seller", senderName: "Studio Nord", message: "Uploaded all 6x 4K ProRes + Lottie JSON bundles for client inspection.", type: "delivery", timestamp: "Today, 11:20" },
+  { id: "msg_104", dealId: "ESC-4019", senderRole: "buyer", senderName: "Fintech Forge", message: "Funded £1,600 milestone. Please prioritize Prisma RLS & tRPC auth middleware first.", type: "payment", timestamp: "Yesterday, 09:30" },
+  { id: "msg_105", dealId: "ESC-4019", senderRole: "seller", senderName: "Albion Labs", message: "Acknowledged! Running STRIDE threat scan and endpoint schema checks; report due in 3 days.", type: "negotiation", timestamp: "Yesterday, 12:15" },
+  { id: "msg_106", dealId: "ESC-3998", senderRole: "buyer", senderName: "Harbor Apps", message: "Escrow $1,850 funded for Landing Page & Design System.", type: "payment", timestamp: "Dec 11" },
+  { id: "msg_107", dealId: "ESC-3998", senderRole: "seller", senderName: "Pebble & Co", message: "Delivered 32 accessible Tailwind components + Storybook docs.", type: "delivery", timestamp: "Dec 13" },
+  { id: "msg_108", dealId: "ESC-3998", senderRole: "buyer", senderName: "Harbor Apps", message: "Design tokens & Lighthouse scores verified. Releasing Stripe Connect payout!", type: "approval", timestamp: "Dec 14" },
+  { id: "msg_109", dealId: "ESC-3984", senderRole: "buyer", senderName: "Kestrel Retail", message: "Funded ₹95,000 milestone for Stripe Connect checkout webhook refactor.", type: "payment", timestamp: "Dec 10" },
+  { id: "msg_110", dealId: "ESC-3984", senderRole: "seller", senderName: "Dev Raman", message: "PR #142 merged + idempotent webhook retry suite uploaded.", type: "delivery", timestamp: "Dec 11" },
+  { id: "msg_111", dealId: "ESC-3984", senderRole: "buyer", senderName: "Kestrel Retail", message: "Dispute opened: signature replay test on staging webhook endpoint timed out.", type: "dispute", timestamp: "Dec 12" },
+  { id: "msg_112", dealId: "ESC-3984", senderRole: "admin", senderName: "Platform Compliance Ops", message: "Reviewing PR #142 commit hash and Stripe CLI webhook replay logs from both parties.", type: "mediation", timestamp: "Dec 12, 16:40" },
+];
+
+export function getDealMessages(dealId?: string): DealInteractionMessage[] {
+  let all = DEFAULT_DEAL_MESSAGES;
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem(MESSAGES_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as DealInteractionMessage[];
+        if (Array.isArray(parsed) && parsed.length > 0) all = parsed;
+      }
+    } catch {
+      all = DEFAULT_DEAL_MESSAGES;
+    }
+  }
+  return dealId ? all.filter((m) => m.dealId === dealId) : all;
+}
+
+export function addDealMessage(entry: Omit<DealInteractionMessage, "id" | "timestamp"> & { timestamp?: string }) {
+  if (typeof window === "undefined") return;
+  const current = getDealMessages();
+  const next: DealInteractionMessage = {
+    ...entry,
+    id: `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    timestamp: entry.timestamp ?? "Just now",
+  };
+  try {
+    window.localStorage.setItem(MESSAGES_STORAGE_KEY, JSON.stringify([...current, next]));
+    broadcastSync("messages");
+  } catch {
+    // ignore
+  }
+}
+
+export interface PlatformAuditEvent {
+  id: string;
+  timestamp: string;
+  actorRole: "buyer" | "seller" | "admin" | "system";
+  actorName: string;
+  action: string;
+  targetId: string;
+  summary: string;
+  amountLabel?: string;
+}
+
+export const DEFAULT_AUDIT_EVENTS: PlatformAuditEvent[] = [
+  { id: "evt_01", timestamp: "Today, 11:20", actorRole: "seller", actorName: "Studio Nord", action: "DELIVERABLE_SUBMITTED", targetId: "ESC-4021", summary: "Uploaded 6x 4K ProRes + Lottie JSON bundle for buyer acceptance", amountLabel: "€2,400.00" },
+  { id: "evt_02", timestamp: "Yesterday", actorRole: "buyer", actorName: "Fintech Forge", action: "ESCROW_FUNDED", targetId: "ESC-4019", summary: "Authorized £1,600.00 into Stripe Connect custody with Albion Labs", amountLabel: "£1,600.00" },
+  { id: "evt_03", timestamp: "Dec 14", actorRole: "buyer", actorName: "Harbor Apps", action: "PAYOUT_RELEASED", targetId: "ESC-3998", summary: "Confirmed delivery & released USD payout to Pebble & Co", amountLabel: "$1,850.00" },
+  { id: "evt_04", timestamp: "Dec 12", actorRole: "buyer", actorName: "Kestrel Retail", action: "DISPUTE_OPENED", targetId: "ESC-3984", summary: "Opened structured dispute on Checkout Webhook Refactor", amountLabel: "₹95,000" },
+];
+
+export function getAuditEvents(): PlatformAuditEvent[] {
+  if (typeof window === "undefined") return DEFAULT_AUDIT_EVENTS;
+  try {
+    const raw = window.localStorage.getItem(EVENTS_STORAGE_KEY);
+    if (!raw) return DEFAULT_AUDIT_EVENTS;
+    const parsed = JSON.parse(raw) as PlatformAuditEvent[];
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_AUDIT_EVENTS;
+  } catch {
+    return DEFAULT_AUDIT_EVENTS;
+  }
+}
+
+export function logPlatformEvent(entry: Omit<PlatformAuditEvent, "id" | "timestamp">) {
+  if (typeof window === "undefined") return;
+  const current = getAuditEvents();
+  const next: PlatformAuditEvent = {
+    ...entry,
+    id: `evt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+  };
+  try {
+    window.localStorage.setItem(EVENTS_STORAGE_KEY, JSON.stringify([next, ...current].slice(0, 120)));
+    broadcastSync("events");
+  } catch {
+    // ignore
+  }
+}
+
+export interface LedgerTransactionRow {
+  txId: string;
+  dealId: string;
+  stripeIntentId: string;
+  title: string;
+  buyer: string;
+  seller: string;
+  grossAmount: number;
+  feeAmount: number;
+  netSellerAmount: number;
+  currency: "USD" | "EUR" | "GBP" | "INR";
+  usdEquivalent: number;
+  status: SharedEscrowStatus;
+  updatedAt: string;
+}
+
+export function toUsdEquivalent(amount: number, currency: "USD" | "EUR" | "GBP" | "INR"): number {
+  const rate = CURRENCIES.find((c) => c.code === currency)?.rate ?? 1;
+  return rate ? amount / rate : amount;
+}
+
+export function deriveLedgerTransactions(deals: SharedEscrowDeal[]): LedgerTransactionRow[] {
+  return deals.map((d, idx) => {
+    const fee = Math.round(d.amount * 0.025 * 100) / 100;
+    const net = Math.round((d.amount - fee) * 100) / 100;
+    const cleanNum = d.id.replace(/\D/g, "") || String(4000 + idx);
+    return {
+      txId: `TXN-${cleanNum}`,
+      dealId: d.id,
+      stripeIntentId: `pi_3Qx${cleanNum}Escrow`,
+      title: d.title,
+      buyer: d.buyer,
+      seller: d.seller,
+      grossAmount: d.amount,
+      feeAmount: fee,
+      netSellerAmount: net,
+      currency: d.currency,
+      usdEquivalent: toUsdEquivalent(d.amount, d.currency),
+      status: d.status,
+      updatedAt: d.updatedAt,
+    };
+  });
+}
+
+export function resetPlatformDatabase() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(DEALS_STORAGE_KEY, JSON.stringify(DEFAULT_SHARED_DEALS));
+    window.localStorage.setItem(LISTINGS_STORAGE_KEY, JSON.stringify(DEFAULT_SERVICE_LISTINGS));
+    window.localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(DEFAULT_PLATFORM_USERS));
+    window.localStorage.setItem(MESSAGES_STORAGE_KEY, JSON.stringify(DEFAULT_DEAL_MESSAGES));
+    window.localStorage.setItem(EVENTS_STORAGE_KEY, JSON.stringify(DEFAULT_AUDIT_EVENTS));
+    broadcastSync("deals");
+    broadcastSync("listings");
+    broadcastSync("users");
+    broadcastSync("messages");
+    broadcastSync("events");
+  } catch {
+    // ignore
+  }
+}
+
 export const API_ENABLED = import.meta.env.VITE_ENABLE_API === "true";
 
 async function postOtpJson(url: string, body: Record<string, unknown>) {
@@ -385,7 +685,7 @@ async function postOtpJson(url: string, body: Record<string, unknown>) {
   return data;
 }
 
-export function sendGmailOtp(email: string, portal: "seller" | "buyer") {
+export function sendGmailOtp(email: string, portal: "seller" | "buyer" | "admin") {
   return postOtpJson("/api/otp/send", { email, portal });
 }
 

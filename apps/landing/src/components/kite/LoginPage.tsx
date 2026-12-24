@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Check, Eye, EyeOff, Fingerprint, KeyRound, Lock, Mail, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { PageShell, withTrpc } from "./PageShell";
-import { API_ENABLED, clearSessionUser, getSessionUser, sendGmailOtp, setSessionUser, verifyGmailOtp, withBase, type SessionUser } from "./data";
+import { API_ENABLED, clearSessionUser, getSessionUser, logPlatformEvent, sendGmailOtp, setSessionUser, upsertPlatformUser, verifyGmailOtp, withBase, type SessionUser } from "./data";
 import { Magnetic, SectionKicker } from "./ui";
 import { trpc } from "../../lib/trpc";
 
@@ -95,6 +95,14 @@ function LoginPage() {
           stayLoggedIn,
         };
         setSessionUser(nextUser);
+        upsertPlatformUser({ email: nextUser.email, role: "seller", tier: nextUser.tier });
+        logPlatformEvent({
+          actorRole: "seller",
+          actorName: nextUser.email.split("@")[0],
+          action: "SELLER_SIGNUP",
+          targetId: nextUser.email,
+          summary: `Registered Seller account (${nextUser.tier} tier)`,
+        });
         setExistingUser(nextUser);
         window.location.href = withBase("/");
       } catch (err: any) {
@@ -112,6 +120,14 @@ function LoginPage() {
             stayLoggedIn,
           };
           setSessionUser(nextUser);
+          upsertPlatformUser({ email: nextUser.email, role: "seller", tier: nextUser.tier });
+          logPlatformEvent({
+            actorRole: "seller",
+            actorName: nextUser.email.split("@")[0],
+            action: "SELLER_SIGNUP",
+            targetId: nextUser.email,
+            summary: `Registered Seller account (${nextUser.tier} tier)`,
+          });
           setExistingUser(nextUser);
           window.location.href = withBase("/");
         } else {
@@ -170,6 +186,14 @@ function LoginPage() {
         stayLoggedIn,
       };
       setSessionUser(nextUser);
+      upsertPlatformUser({ email: nextUser.email, role: "seller", tier: nextUser.tier });
+      logPlatformEvent({
+        actorRole: "seller",
+        actorName: nextUser.email.split("@")[0],
+        action: mode === "signup" ? "SELLER_SIGNUP" : "SELLER_LOGIN",
+        targetId: nextUser.email,
+        summary: `Seller signed in via Gmail OTP`,
+      });
       setExistingUser(nextUser);
       window.location.href = withBase("/");
     } catch (err: any) {
@@ -184,6 +208,14 @@ function LoginPage() {
           stayLoggedIn,
         };
         setSessionUser(nextUser);
+        upsertPlatformUser({ email: nextUser.email, role: "seller", tier: nextUser.tier });
+        logPlatformEvent({
+          actorRole: "seller",
+          actorName: nextUser.email.split("@")[0],
+          action: mode === "signup" ? "SELLER_SIGNUP" : "SELLER_LOGIN",
+          targetId: nextUser.email,
+          summary: `Seller signed in via Gmail OTP`,
+        });
         setExistingUser(nextUser);
         window.location.href = withBase("/");
       } else {

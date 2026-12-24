@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Building2, Check, FileCheck2, Globe, Lock, ShieldCheck, UserCheck } from "lucide-react";
 import { PageShell } from "./PageShell";
 import { Reveal, SectionKicker } from "./ui";
-import { withBase } from "./data";
+import { getBuyerUser, getSessionUser, logPlatformEvent, upsertPlatformUser, withBase } from "./data";
 
 const TIERS = [
   {
@@ -110,6 +110,23 @@ export default function VerificationPage() {
                     onClick={() => {
                       setActiveTier(tier.id);
                       setUpgraded(true);
+                      const seller = getSessionUser();
+                      const buyer = getBuyerUser();
+                      const active = seller ?? buyer;
+                      if (active) {
+                        upsertPlatformUser({
+                          email: active.email,
+                          role: active.role ?? (seller ? "seller" : "buyer"),
+                          tier: tier.name as "Basic" | "Verified" | "Business",
+                        });
+                      }
+                      logPlatformEvent({
+                        actorRole: active?.role === "buyer" ? "buyer" : "seller",
+                        actorName: active ? active.email.split("@")[0] : "Guest User",
+                        action: "KYC_TIER_UPGRADED",
+                        targetId: tier.name,
+                        summary: `Initiated Stripe Identity verification for ${tier.name} tier`,
+                      });
                     }}
                     className={`kt-btn mt-6 w-full rounded-full px-5 py-3 text-sm font-extrabold ${
                       isCurrent ? "bg-(--ink) text-(--paper)" : "bg-(--paper)"

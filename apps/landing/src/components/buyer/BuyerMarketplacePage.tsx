@@ -4,10 +4,12 @@ import { BuyerShell } from "./BuyerShell";
 import {
   CURRENCIES,
   DEFAULT_SERVICE_LISTINGS,
+  addDealMessage,
   formatMoney,
   getBuyerUser,
   getSharedDeals,
   getSharedListings,
+  logPlatformEvent,
   saveSharedDeals,
   subscribeSync,
   withBase,
@@ -56,12 +58,13 @@ export default function BuyerMarketplacePage() {
     const id = `ESC-${Math.floor(4100 + Math.random() * 800)}`;
     const amount = Math.round(selected.usdPrice * cur.rate);
     const existing = getSharedDeals();
+    const buyerName = buyerUser.email.split("@")[0];
     saveSharedDeals([
       {
         id,
         title: selected.title,
         seller: selected.seller,
-        buyer: buyerUser.email.split("@")[0],
+        buyer: buyerName,
         amount,
         currency: currencyCode,
         status: "funded",
@@ -71,6 +74,21 @@ export default function BuyerMarketplacePage() {
       },
       ...existing,
     ]);
+    addDealMessage({
+      dealId: id,
+      senderRole: "buyer",
+      senderName: buyerName,
+      message: `Funded ${formatMoney(amount, currencyCode)} in Stripe Connect custody for "${selected.title}".`,
+      type: "payment",
+    });
+    logPlatformEvent({
+      actorRole: "buyer",
+      actorName: buyerName,
+      action: "ESCROW_FUNDED",
+      targetId: id,
+      summary: `Booked "${selected.title}" with ${selected.seller}`,
+      amountLabel: formatMoney(amount, currencyCode),
+    });
     setCreatedDealId(id);
   };
 

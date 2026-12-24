@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Check, Eye, EyeOff, KeyRound, Mail, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { BuyerShell } from "./BuyerShell";
-import { clearBuyerUser, getBuyerUser, sendGmailOtp, setBuyerUser, verifyGmailOtp, withBase, type SessionUser } from "../kite/data";
+import { clearBuyerUser, getBuyerUser, logPlatformEvent, sendGmailOtp, setBuyerUser, upsertPlatformUser, verifyGmailOtp, withBase, type SessionUser } from "../kite/data";
 
 function getPasswordChecks(pw: string) {
   return [
@@ -55,6 +55,14 @@ export default function BuyerLoginPage() {
       }
       const nextUser: SessionUser = { email: email.trim(), tier: "Basic", role: "buyer", stayLoggedIn };
       setBuyerUser(nextUser);
+      upsertPlatformUser({ email: nextUser.email, role: "buyer", tier: nextUser.tier });
+      logPlatformEvent({
+        actorRole: "buyer",
+        actorName: nextUser.email.split("@")[0],
+        action: "BUYER_SIGNUP",
+        targetId: nextUser.email,
+        summary: `Registered Client/Buyer account (${nextUser.tier} tier)`,
+      });
       setExistingUser(nextUser);
       window.location.href = withBase("/client/dashboard");
       return;
@@ -86,6 +94,14 @@ export default function BuyerLoginPage() {
       await verifyGmailOtp(email.trim(), cleaned);
       const nextUser: SessionUser = { email: email.trim(), tier: "Basic", role: "buyer", stayLoggedIn };
       setBuyerUser(nextUser);
+      upsertPlatformUser({ email: nextUser.email, role: "buyer", tier: nextUser.tier });
+      logPlatformEvent({
+        actorRole: "buyer",
+        actorName: nextUser.email.split("@")[0],
+        action: "BUYER_LOGIN",
+        targetId: nextUser.email,
+        summary: `Client/Buyer signed in via Gmail OTP`,
+      });
       setExistingUser(nextUser);
       window.location.href = withBase("/client/dashboard");
     } catch (err: any) {

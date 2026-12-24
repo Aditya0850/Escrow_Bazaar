@@ -1,12 +1,26 @@
 import { useState, useMemo, useEffect } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, Check, FileText, Lock, Plus, Send, Shield, X } from "lucide-react";
+import { AlertTriangle, Check, FileText, Lock, MessageSquare, Plus, Send, Shield, X } from "lucide-react";
 import { PageShell, withTrpc } from "./PageShell";
-import { API_ENABLED, formatMoney, getSessionUser, getSharedDeals, saveSharedDeals, subscribeSync, withBase, type SessionUser, type SharedEscrowDeal } from "./data";
+import {
+  API_ENABLED,
+  addDealMessage,
+  formatMoney,
+  getDealMessages,
+  getSessionUser,
+  getSharedDeals,
+  logPlatformEvent,
+  saveSharedDeals,
+  subscribeSync,
+  withBase,
+  type DealInteractionMessage,
+  type SessionUser,
+  type SharedEscrowDeal,
+} from "./data";
 import { Magnetic, Reveal, SectionKicker } from "./ui";
 import { trpc } from "../../lib/trpc";
 
-type EscrowStatus = "funded" | "delivered" | "released" | "disputed";
+type EscrowStatus = "funded" | "delivered" | "released" | "disputed" | "refunded";
 
 interface EscrowItem {
   id: string;
@@ -26,6 +40,7 @@ const STATUS_STYLE: Record<EscrowStatus, { label: string; bg: string }> = {
   delivered: { label: "Delivery Submitted", bg: "var(--lilac)" },
   released: { label: "Released", bg: "var(--mint)" },
   disputed: { label: "In Dispute Review", bg: "var(--pink)" },
+  refunded: { label: "Refunded to Buyer", bg: "var(--paper)" },
 };
 
 // Mock data for static build
@@ -83,11 +98,15 @@ function EscrowPage() {
   const [authGateOpen, setAuthGateOpen] = useState(false);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [localEscrows, setLocalEscrows] = useState<EscrowItem[]>([]);
+  const [messages, setMessages] = useState<DealInteractionMessage[]>([]);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [threadText, setThreadText] = useState("");
   const [disputeId, setDisputeId] = useState<string | null>(null);
   const [evidenceText, setEvidenceText] = useState("");
 
   const syncFromStore = () => {
     const shared = getSharedDeals();
+    setMessages(getDealMessages());
     setLocalEscrows(
       shared.map((d: SharedEscrowDeal) => ({
         id: d.id,
@@ -108,7 +127,7 @@ function EscrowPage() {
     setUser(getSessionUser());
     syncFromStore();
     return subscribeSync((kind) => {
-      if (kind === "deals") syncFromStore();
+      if (kind === "deals" || kind === "messages") syncFromStore();
     });
   }, []);
 
@@ -170,6 +189,8 @@ function EscrowPage() {
       prev.map((item) => (item.id === id ? { ...item, status, updatedAt: "Just now", ...extra } : item)),
     );
     const shared = getSharedDeals();
+    const sellerName = user.email.split("@")[0];
+    const target = shared.find((d) => d.id === id);
     saveSharedDeals(
       shared.map((d) =>
         d.id === id
@@ -183,6 +204,26 @@ function EscrowPage() {
           : d,
       ),
     );
+    addDealMessage({
+      dealId: id,
+      senderRole: "seller",
+      senderName: sellerName,
+      message:
+        status === "delivered"
+          ? `Submitted deliverables: ${extra?.deliverable ?? "Ready for buyer inspection"}`
+          : status === "disputed"
+            ? `Seller submitted dispute evidence: ${extra?.evidence ?? "See attached evidence"}`
+            : `Updated milestone status to ${status}: ${extra?.deliverable ?? ""}`,
+      type: status === "delivered" ? "delivery" : status === "disputed" ? "dispute" : "approval",
+    });
+    logPlatformEvent({
+      actorRole: "seller",
+      actorName: sellerName,
+      action: status === "delivered" ? "DELIVERABLE_SUBMITTED" : status === "disputed" ? "DISPUTE_OPENED" : "PAYOUT_RELEASED",
+      targetId: id,
+      summary: `${target?.title ?? id} marked ${status}`,
+      amountLabel: target ? formatMoney(target.amount, target.currency) : undefined,
+    });
   };
 
   const createEscrow = async (e: React.FormEvent) => {
@@ -207,11 +248,12 @@ function EscrowPage() {
       deliverable: deliv,
     };
     setLocalEscrows((prev) => [next, ...prev]);
+    const sellerName = user.email.split("@")[0];
     saveSharedDeals([
       {
         id,
         title: title.trim(),
-        seller: user.email.split("@")[0],
+        seller: sellerName,
         buyer: counterparty.trim(),
         amount: amt,
         currency,
@@ -221,6 +263,21 @@ function EscrowPage() {
       },
       ...getSharedDeals(),
     ]);
+    addDealMessage({
+      dealId: id,
+      senderRole: "seller",
+      senderName: sellerName,
+      message: `Initiated escrow offer with ${counterparty.trim()} for "${title.trim()}" (${formatMoney(amt, currency)}).`,
+      type: "negotiation",
+    });
+    logPlatformEvent({
+      actorRole: "seller",
+      actorName: sellerName,
+      action: "ESCROW_CREATED",
+      targetId: id,
+      summary: `Created escrow "${title.trim()}" with ${counterparty.trim()}`,
+      amountLabel: formatMoney(amt, currency),
+    });
     setTitle("");
     setCounterparty("");
     setDeliverable("");
@@ -374,7 +431,7 @@ function EscrowPage() {
 
           {/* Status Filter Tabs */}
           <div className="mt-10 flex flex-wrap gap-2">
-            {(["all", "funded", "delivered", "released", "disputed"] as const).map((tab) => (
+            {(["all", "funded", "delivered", "released", "disputed", "refunded"] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -432,6 +489,17 @@ function EscrowPage() {
                     </span>
 
                     <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setThreadId(threadId === item.id ? null : item.id);
+                          setThreadText("");
+                        }}
+                        className="kt-btn inline-flex items-center gap-1.5 rounded-full bg-(--paper) px-4 py-2 text-sm font-extrabold"
+                      >
+                        <MessageSquare className="h-4 w-4" />
+                        Deal Thread ({messages.filter((m) => m.dealId === item.id).length})
+                      </button>
                       {item.status === "funded" && (
                         <button
                           type="button"
@@ -466,6 +534,59 @@ function EscrowPage() {
                       )}
                     </div>
                   </div>
+
+                  {/* Deal Thread Drawer */}
+                  {threadId === item.id && (
+                    <div className="mt-4 rounded-[20px] border-2 border-(--ink) bg-(--lilac-soft)/60 p-4">
+                      <p className="text-xs font-black uppercase tracking-wider opacity-70">Buyer ↔ Seller Deal Log</p>
+                      <div className="mt-2.5 max-h-48 space-y-2 overflow-y-auto pr-1">
+                        {messages.filter((m) => m.dealId === item.id).map((m) => (
+                          <div key={m.id} className="rounded-xl border-2 border-(--ink)/20 bg-(--paper) px-3 py-2 text-xs font-bold">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="uppercase">{m.senderRole} · {m.senderName}</span>
+                              <span className="opacity-60">{m.timestamp}</span>
+                            </div>
+                            <p className="mt-1 font-semibold opacity-90">{m.message}</p>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                        <input
+                          value={threadText}
+                          onChange={(e) => setThreadText(e.target.value)}
+                          placeholder="Send deliverable note or message to buyer..."
+                          className="flex-1 rounded-xl border-2 border-(--ink) bg-(--paper) px-3 py-2 text-sm font-bold"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            requireAuth(() => {
+                              if (!threadText.trim()) return;
+                              const sellerName = user!.email.split("@")[0];
+                              addDealMessage({
+                                dealId: item.id,
+                                senderRole: "seller",
+                                senderName: sellerName,
+                                message: threadText.trim(),
+                                type: "negotiation",
+                              });
+                              logPlatformEvent({
+                                actorRole: "seller",
+                                actorName: sellerName,
+                                action: "DEAL_MESSAGE_SENT",
+                                targetId: item.id,
+                                summary: `Seller sent deal note: "${threadText.trim().slice(0, 60)}"`,
+                              });
+                              setThreadText("");
+                            })
+                          }
+                          className="kt-btn rounded-full bg-(--ink) px-5 py-2 text-sm font-extrabold text-(--paper)"
+                        >
+                          Send Note
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Structured Dispute Evidence Drawer */}
                   {disputeId === item.id && (

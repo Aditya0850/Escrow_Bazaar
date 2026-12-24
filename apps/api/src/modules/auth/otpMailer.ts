@@ -54,11 +54,16 @@ function getMailerConfig() {
 }
 
 export function registerOtpRoutes(server: FastifyInstance) {
-  server.post<{ Body: { email?: string; portal?: 'seller' | 'buyer' } }>(
+  server.post<{ Body: { email?: string; portal?: 'seller' | 'buyer' | 'admin' } }>(
     '/api/otp/send',
     async (request, reply) => {
       const email = request.body?.email?.trim().toLowerCase();
-      const portal = request.body?.portal === 'buyer' ? 'Client / Buyer' : 'Escrow / Seller';
+      const portal =
+        request.body?.portal === 'admin'
+          ? 'Admin Operations'
+          : request.body?.portal === 'buyer'
+            ? 'Client / Buyer'
+            : 'Escrow / Seller';
 
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return reply.status(400).send({ error: 'Please enter a valid Gmail or email address.' });

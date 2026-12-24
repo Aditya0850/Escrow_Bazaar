@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, Lock, Plane, Plus, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, Lock, MessageSquare, Plane, Plus, ShieldCheck, X } from "lucide-react";
 import { AirdropSection, BuyerShell, FlightSkyBanner } from "./BuyerShell";
 import {
+  addDealMessage,
   formatMoney,
   getBuyerUser,
+  getDealMessages,
   getSharedDeals,
+  logPlatformEvent,
   saveSharedDeals,
   subscribeSync,
   withBase,
+  type DealInteractionMessage,
   type SessionUser,
   type SharedEscrowDeal,
   type SharedEscrowStatus,
@@ -18,10 +22,14 @@ const STATUS_BADGE: Record<SharedEscrowStatus, { label: string; bg: string; ligh
   delivered: { label: "Awaiting Your Approval", bg: "var(--bp-cobalt)", light: true },
   released: { label: "Released to Seller", bg: "#d9f99d" },
   disputed: { label: "Dispute Review", bg: "var(--bp-orange)", light: true },
+  refunded: { label: "Refunded to Buyer", bg: "#e5e7eb" },
 };
 
 export default function BuyerDashboardPage() {
   const [deals, setDeals] = useState<SharedEscrowDeal[]>([]);
+  const [messages, setMessages] = useState<DealInteractionMessage[]>([]);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [threadText, setThreadText] = useState("");
   const [filter, setFilter] = useState<"all" | SharedEscrowStatus>("all");
   const [buyerUser, setBuyerUser] = useState<SessionUser | null>(null);
   const [showNew, setShowNew] = useState(false);
@@ -40,8 +48,10 @@ export default function BuyerDashboardPage() {
   useEffect(() => {
     setBuyerUser(getBuyerUser());
     setDeals(getSharedDeals());
+    setMessages(getDealMessages());
     return subscribeSync((kind) => {
       if (kind === "deals") setDeals(getSharedDeals());
+      if (kind === "messages") setMessages(getDealMessages());
     });
   }, []);
 
@@ -55,9 +65,29 @@ export default function BuyerDashboardPage() {
 
   const updateDeal = (id: string, status: SharedEscrowStatus, extra?: Partial<SharedEscrowDeal>) => {
     requireBuyerAuth(() => {
+      const target = deals.find((d) => d.id === id);
+      const buyerName = buyerUser!.email.split("@")[0];
       const next = deals.map((d) => (d.id === id ? { ...d, status, updatedAt: "Just now", ...extra } : d));
       setDeals(next);
       saveSharedDeals(next);
+      addDealMessage({
+        dealId: id,
+        senderRole: "buyer",
+        senderName: buyerName,
+        message:
+          status === "released"
+            ? "Buyer approved deliverables and released Stripe Connect payout to seller."
+            : `Buyer opened dispute: ${extra?.evidence ?? "Requested platform review"}`,
+        type: status === "released" ? "approval" : "dispute",
+      });
+      logPlatformEvent({
+        actorRole: "buyer",
+        actorName: buyerName,
+        action: status === "released" ? "PAYOUT_RELEASED" : "DISPUTE_OPENED",
+        targetId: id,
+        summary: `${target?.title ?? id} updated to ${status}`,
+        amountLabel: target ? formatMoney(target.amount, target.currency) : undefined,
+      });
     });
   };
 
@@ -68,11 +98,12 @@ export default function BuyerDashboardPage() {
       return;
     }
     if (!title.trim() || !seller.trim()) return;
+    const buyerName = buyerUser.email.split("@")[0];
     const nextDeal: SharedEscrowDeal = {
       id: `ESC-${Math.floor(4100 + Math.random() * 800)}`,
       title: title.trim(),
       seller: seller.trim(),
-      buyer: buyerUser.email.split("@")[0],
+      buyer: buyerName,
       amount: Math.max(50, Number(amount) || 500),
       currency,
       status: "funded",
@@ -82,6 +113,21 @@ export default function BuyerDashboardPage() {
     const next = [nextDeal, ...deals];
     setDeals(next);
     saveSharedDeals(next);
+    addDealMessage({
+      dealId: nextDeal.id,
+      senderRole: "buyer",
+      senderName: buyerName,
+      message: `Funded ${formatMoney(nextDeal.amount, nextDeal.currency)} milestone with ${nextDeal.seller}: "${nextDeal.title}".`,
+      type: "payment",
+    });
+    logPlatformEvent({
+      actorRole: "buyer",
+      actorName: buyerName,
+      action: "ESCROW_FUNDED",
+      targetId: nextDeal.id,
+      summary: `Funded "${nextDeal.title}" for seller ${nextDeal.seller}`,
+      amountLabel: formatMoney(nextDeal.amount, nextDeal.currency),
+    });
     setTitle("");
     setSeller("");
     setDeliverable("");
@@ -210,7 +256,7 @@ export default function BuyerDashboardPage() {
 
         {/* Filter Pills */}
         <div className="mt-8 flex flex-wrap gap-2">
-          {(["all", "funded", "delivered", "released", "disputed"] as const).map((tab) => (
+          {(["all", "funded", "delivered", "released", "disputed", "refunded"] as const).map((tab) => (
             <button
               key={tab}
               type="button"
@@ -268,6 +314,17 @@ export default function BuyerDashboardPage() {
                     </span>
 
                     <div className="flex flex-wrap gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setThreadId(threadId === deal.id ? null : deal.id);
+                          setThreadText("");
+                        }}
+                        className="bp-btn-outline"
+                      >
+                        <MessageSquare className="h-4 w-4" />
+                        Deal Log ({messages.filter((m) => m.dealId === deal.id).length})
+                      </button>
                       {(deal.status === "funded" || deal.status === "delivered") && (
                         <>
                           <button
@@ -297,6 +354,58 @@ export default function BuyerDashboardPage() {
                       )}
                     </div>
                   </div>
+
+                  {threadId === deal.id && (
+                    <div className="mt-4 rounded-xl border-2 border-(--bp-ink) bg-(--bp-bg) p-4">
+                      <p className="text-xs font-bold uppercase tracking-wider">Buyer ↔ Seller Deal Log</p>
+                      <div className="mt-2.5 max-h-48 space-y-2 overflow-y-auto pr-1">
+                        {messages.filter((m) => m.dealId === deal.id).map((m) => (
+                          <div key={m.id} className="rounded-lg border border-(--bp-ink)/25 bg-(--bp-surface) px-3 py-2 text-xs">
+                            <div className="flex items-center justify-between gap-2 font-bold">
+                              <span className="uppercase">{m.senderRole} · {m.senderName}</span>
+                              <span className="text-(--bp-sec)">{m.timestamp}</span>
+                            </div>
+                            <p className="mt-1">{m.message}</p>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                        <input
+                          value={threadText}
+                          onChange={(e) => setThreadText(e.target.value)}
+                          placeholder="Send scope update or message to seller..."
+                          className="bp-field flex-1"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            requireBuyerAuth(() => {
+                              if (!threadText.trim()) return;
+                              const buyerName = buyerUser!.email.split("@")[0];
+                              addDealMessage({
+                                dealId: deal.id,
+                                senderRole: "buyer",
+                                senderName: buyerName,
+                                message: threadText.trim(),
+                                type: "negotiation",
+                              });
+                              logPlatformEvent({
+                                actorRole: "buyer",
+                                actorName: buyerName,
+                                action: "DEAL_MESSAGE_SENT",
+                                targetId: deal.id,
+                                summary: `Buyer sent deal message: "${threadText.trim().slice(0, 60)}"`,
+                              });
+                              setThreadText("");
+                            })
+                          }
+                          className="bp-btn"
+                        >
+                          Send Message
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {disputeId === deal.id && (
                     <div className="mt-4 rounded-xl border-2 border-(--bp-ink) bg-(--bp-bg) p-4">
