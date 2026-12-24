@@ -20,6 +20,7 @@ import { prisma } from '../../shared/infrastructure/database';
 import { disconnectPrisma } from '../../shared/infrastructure/database';
 import { disconnectRedis } from '../../shared/infrastructure/cache';
 import { lucia } from '../../modules/auth';
+import { registerOtpRoutes } from '../../modules/auth/otpMailer';
 import { paymentService } from '../../modules/payments';
 import { getStripeClient } from '../../modules/payments/stripe-client';
 
@@ -168,6 +169,8 @@ export async function createServer() {
   // ============================================================================
   // tRPC Endpoint
   // ============================================================================
+
+  registerOtpRoutes(server);
 
   await server.register(fastifyTRPCPlugin, {
     prefix: '/api/trpc',

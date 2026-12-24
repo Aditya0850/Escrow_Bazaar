@@ -1,8 +1,34 @@
-import type { ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 import { MotionConfig } from "motion/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { KiteMark, KiteStyles } from "./ui";
+import { withBase } from "./data";
 import { Nav } from "./Nav";
-import { ROUTES } from "../../lib/paths";
+import { trpc, trpcClient } from "../../lib/trpc";
+
+export function withTrpc<P extends object>(Component: ComponentType<P>) {
+  return function WrappedWithTrpc(props: P) {
+    const [queryClient] = useState(
+      () =>
+        new QueryClient({
+          defaultOptions: {
+            queries: {
+              staleTime: 1000 * 60 * 5,
+              retry: false,
+            },
+          },
+        }),
+    );
+
+    return (
+      <QueryClientProvider client={queryClient}>
+        <trpc.Provider client={trpcClient} queryClient={queryClient}>
+          <Component {...props} />
+        </trpc.Provider>
+      </QueryClientProvider>
+    );
+  };
+}
 
 export function PageShell({ children }: { children: ReactNode }) {
   return (
@@ -17,9 +43,9 @@ export function PageShell({ children }: { children: ReactNode }) {
               <KiteMark className="h-4 w-4" /> © 2026 Escrow Pigeon · Stripe Connect &amp; PCI SAQ A
             </span>
             <div className="flex gap-4">
-              <a href={ROUTES.security()} className="hover:underline">Security</a>
-              <a href={ROUTES.verification()} className="hover:underline">Compliance</a>
-              <a href={ROUTES.home()} className="hover:underline">Home</a>
+              <a href={withBase("/security")} className="hover:underline">Security</a>
+              <a href={withBase("/verification")} className="hover:underline">Compliance</a>
+              <a href={withBase("/")} className="hover:underline">Home</a>
             </div>
           </div>
         </footer>

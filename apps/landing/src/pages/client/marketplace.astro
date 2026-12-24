@@ -1,0 +1,11 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import BuyerMarketplacePage from "../../components/buyer/BuyerMarketplacePage";
+
+const title = "Buyer Marketplace — Escrow Pigeon";
+const description = "Browse verified services with preview pictures and fund fixed-scope milestones in Stripe Connect.";
+---
+
+<Layout title={title} description={description}>
+  <BuyerMarketplacePage client:only="react" />
+</Layout>

@@ -1,27 +1,26 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Search, ShieldCheck, Star, X } from "lucide-react";
-import { PageShell } from "./PageShell";
-import { CURRENCIES, formatMoney } from "./data";
+import { Check, ImagePlus, Plus, Search, ShieldCheck, Star, Trash2, X } from "lucide-react";
+import { PageShell, withTrpc } from "./PageShell";
+import {
+  API_ENABLED,
+  CURRENCIES,
+  DEFAULT_SERVICE_LISTINGS,
+  addDealMessage,
+  formatMoney,
+  getSessionUser,
+  getSharedDeals,
+  getSharedListings,
+  logPlatformEvent,
+  saveSharedDeals,
+  saveSharedListings,
+  subscribeSync,
+  withBase,
+  type ServiceListing,
+  type SharedEscrowDeal,
+} from "./data";
 import { Magnetic, Reveal, SectionKicker } from "./ui";
 import { trpc } from "../../lib/trpc";
-import { ROUTES } from "../../lib/paths";
-
-interface Listing {
-  id: string;
-  title: string;
-  seller: string;
-  location: string;
-  category: string;
-  tier: "Verified" | "Business";
-  rating: number;
-  reviews: number;
-  escrowsCompleted: number;
-  turnaround: string;
-  usdPrice: number;
-  tint: string;
-  deliverables: string[];
-}
 
 interface Category {
   id: string;
@@ -29,116 +28,43 @@ interface Category {
   slug: string;
 }
 
-// Mock data for static build
 const MOCK_CATEGORIES = ["All", "Engineering", "Design", "Motion", "Audits"];
-const MOCK_LISTINGS: Listing[] = [
-  {
-    id: "l1",
-    title: "Fastify + tRPC API Architecture & Security Audit",
-    seller: "Albion Labs",
-    location: "London, UK",
-    category: "Audits",
-    tier: "Business",
-    rating: 4.98,
-    reviews: 64,
-    escrowsCompleted: 92,
-    turnaround: "5 days",
-    usdPrice: 2200,
-    tint: "var(--lilac)",
-    deliverables: ["STRIDE threat report", "tRPC schema review", "Prisma RLS audit"],
-  },
-  {
-    id: "l2",
-    title: "Product Launch Motion Kit (6 Loops + Lottie)",
-    seller: "Studio Nord",
-    location: "Copenhagen, DK",
-    category: "Motion",
-    tier: "Verified",
-    rating: 4.95,
-    reviews: 41,
-    escrowsCompleted: 58,
-    turnaround: "7 days",
-    usdPrice: 2400,
-    tint: "var(--mint)",
-    deliverables: ["6 seamless 4K loops", "Lottie JSON exports", "Source After Effects files"],
-  },
-  {
-    id: "l3",
-    title: "React 18 + Tailwind Design System & UI Kit",
-    seller: "Pebble & Co",
-    location: "Austin, US",
-    category: "Design",
-    tier: "Business",
-    rating: 4.92,
-    reviews: 53,
-    escrowsCompleted: 77,
-    turnaround: "10 days",
-    usdPrice: 3100,
-    tint: "var(--butter)",
-    deliverables: ["Figma token library", "32 accessible components", "Storybook docs"],
-  },
-  {
-    id: "l4",
-    title: "Stripe Connect + Webhook Integration Sprint",
-    seller: "Dev Raman",
-    location: "Toronto, CA",
-    category: "Engineering",
-    tier: "Verified",
-    rating: 5.0,
-    reviews: 29,
-    escrowsCompleted: 34,
-    turnaround: "4 days",
-    usdPrice: 1850,
-    tint: "var(--pink)",
-    deliverables: ["Express/Standard onboarding", "Idempotent webhook handler", "Automated payout tests"],
-  },
-  {
-    id: "l5",
-    title: "Brand Identity & Editorial Illustration Pack",
-    seller: "Hana Kowalczyk",
-    location: "Warsaw, PL",
-    category: "Design",
-    tier: "Verified",
-    rating: 4.96,
-    reviews: 38,
-    escrowsCompleted: 49,
-    turnaround: "6 days",
-    usdPrice: 1450,
-    tint: "var(--paper)",
-    deliverables: ["12 custom vector illustrations", "Color & type spec", "SVG + PNG assets"],
-  },
-  {
-    id: "l6",
-    title: "PCI SAQ A & GDPR Readiness Assessment",
-    seller: "Vanguard Ops",
-    location: "Berlin, DE",
-    category: "Audits",
-    tier: "Business",
-    rating: 4.91,
-    reviews: 19,
-    escrowsCompleted: 27,
-    turnaround: "5 days",
-    usdPrice: 2750,
-    tint: "var(--mint)",
-    deliverables: ["SAQ A compliance checklist", "DPA & CCPA gap analysis", "Remediation roadmap"],
-  },
-];
 
-export default function MarketplacePage() {
+function MarketplacePage() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string>("All");
   const [currencyCode, setCurrencyCode] = useState("USD");
-  const [selected, setSelected] = useState<Listing | null>(null);
+  const [selected, setSelected] = useState<ServiceListing | null>(null);
   const [bookedId, setBookedId] = useState<string | null>(null);
+  const [sharedListings, setSharedListings] = useState<ServiceListing[]>(DEFAULT_SERVICE_LISTINGS);
+  const [sharedDeals, setSharedDeals] = useState<SharedEscrowDeal[]>([]);
+  const [showPublish, setShowPublish] = useState(false);
+
+  // Seller Publish Service form state
+  const [newTitle, setNewTitle] = useState("");
+  const [newCategory, setNewCategory] = useState("Engineering");
+  const [newPrice, setNewPrice] = useState("1200");
+  const [newTurnaround, setNewTurnaround] = useState("5 days");
+  const [newDeliverables, setNewDeliverables] = useState("");
+  const [newImage, setNewImage] = useState("/images/listings/design-system.jpg");
+
+  useEffect(() => {
+    setSharedListings(getSharedListings());
+    setSharedDeals(getSharedDeals());
+    return subscribeSync((kind) => {
+      if (kind === "listings") setSharedListings(getSharedListings());
+      if (kind === "deals") setSharedDeals(getSharedDeals());
+    });
+  }, []);
 
   const cur = CURRENCIES.find((c) => c.code === currencyCode) ?? CURRENCIES[0];
 
   // Check if we're in a browser environment (not static build)
   const isBrowser = typeof window !== "undefined";
 
-  // Fetch categories and listings from backend (only in browser)
+  // Fetch categories and listings from backend when API is enabled
   const { data: categoriesData, isLoading: categoriesLoading } = trpc.marketplace.getCategories.useQuery(undefined, {
-    enabled: isBrowser,
+    enabled: isBrowser && API_ENABLED,
   });
   const { data: listingsData, isLoading: listingsLoading, refetch: refetchListings } = trpc.marketplace.search.useQuery({
     query: query || undefined,
@@ -147,18 +73,16 @@ export default function MarketplacePage() {
     page: 1,
     limit: 20,
   }, {
-    enabled: isBrowser,
+    enabled: isBrowser && API_ENABLED,
   });
 
   const categories = useMemo(() => {
-    if (!isBrowser) return MOCK_CATEGORIES;
-    if (!categoriesData) return ["All"];
+    if (!isBrowser || !categoriesData) return MOCK_CATEGORIES;
     return ["All", ...categoriesData.map((c: Category) => c.name)];
   }, [categoriesData, isBrowser]);
 
-  const listings: Listing[] = useMemo(() => {
-    if (!isBrowser) return MOCK_LISTINGS;
-    if (!listingsData?.listings) return MOCK_LISTINGS;
+  const listings: ServiceListing[] = useMemo(() => {
+    if (!isBrowser || !API_ENABLED || !listingsData?.listings) return sharedListings;
     return listingsData.listings.map((listing: any) => ({
       id: listing.id,
       title: listing.title,
@@ -172,9 +96,62 @@ export default function MarketplacePage() {
       turnaround: "5 days",
       usdPrice: listing.priceCents / 100,
       tint: "var(--lilac)",
+      image: listing.metadata?.image || "/images/listings/api-audit.jpg",
       deliverables: listing.metadata?.deliverables || [],
     }));
-  }, [listingsData, isBrowser]);
+  }, [listingsData, isBrowser, sharedListings]);
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") setNewImage(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handlePublish = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    const user = getSessionUser();
+    const created: ServiceListing = {
+      id: `l-${Date.now()}`,
+      title: newTitle.trim(),
+      seller: user ? user.email.split("@")[0] : "Verified Studio",
+      location: "Remote",
+      category: newCategory,
+      tier: "Verified",
+      rating: 5.0,
+      reviews: 1,
+      escrowsCompleted: 0,
+      turnaround: newTurnaround.trim() || "5 days",
+      usdPrice: Math.max(50, Number(newPrice) || 500),
+      tint: "var(--mint)",
+      image: newImage,
+      deliverables: newDeliverables
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    };
+    if (created.deliverables.length === 0) {
+      created.deliverables = ["Milestone source files", "Escrow protected delivery"];
+    }
+    const next = [created, ...sharedListings];
+    setSharedListings(next);
+    saveSharedListings(next);
+    logPlatformEvent({
+      actorRole: "seller",
+      actorName: created.seller,
+      action: "LISTING_PUBLISHED",
+      targetId: created.id,
+      summary: `Published "${created.title}" (${created.category})`,
+      amountLabel: formatMoney(created.usdPrice, "USD"),
+    });
+    setNewTitle("");
+    setNewDeliverables("");
+    setShowPublish(false);
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -194,7 +171,15 @@ export default function MarketplacePage() {
       <section className="bg-(--paper) px-5 pt-32 pb-20 sm:px-8 lg:px-12">
         <div className="mx-auto max-w-6xl">
           <Reveal>
-            <SectionKicker>Service Marketplace</SectionKicker>
+            <div className="flex flex-wrap items-center gap-3">
+              <SectionKicker>Seller Service Studio</SectionKicker>
+              <a
+                href={withBase("/client/marketplace")}
+                className="kt-sticker-sm rounded-full bg-(--mint) px-4 py-1.5 text-xs font-black hover:bg-(--butter)"
+              >
+                Open Buyer / Client Marketplace →
+              </a>
+            </div>
             <div className="mt-5 flex flex-wrap items-end justify-between gap-6">
               <div>
                 <h1 className="kt-display text-[clamp(2.8rem,6.5vw,5.2rem)] leading-[0.9]">
@@ -206,19 +191,104 @@ export default function MarketplacePage() {
                   Browse freelancers and agencies verified via Stripe Identity. Every booking is held safely in Stripe Connect until mutual delivery acceptance.
                 </p>
               </div>
-              <div className="kt-sticker-sm flex items-center gap-4 rounded-[22px] bg-(--butter) px-5 py-3">
-                <div>
-                  <p className="text-xs font-extrabold tracking-[0.1em] uppercase opacity-70">Mutual release rate</p>
-                  <p className="kt-display text-3xl leading-none">99.4%</p>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="kt-sticker-sm flex items-center gap-4 rounded-[22px] bg-(--butter) px-5 py-3">
+                  <div>
+                    <p className="text-xs font-extrabold tracking-[0.1em] uppercase opacity-70">Mutual release rate</p>
+                    <p className="kt-display text-3xl leading-none">99.4%</p>
+                  </div>
+                  <div className="h-8 w-[2px] bg-(--ink)/20" />
+                  <div>
+                    <p className="text-xs font-extrabold tracking-[0.1em] uppercase opacity-70">Settlement</p>
+                    <p className="text-sm font-black">USD · EUR · GBP · INR</p>
+                  </div>
                 </div>
-                <div className="h-8 w-[2px] bg-(--ink)/20" />
-                <div>
-                  <p className="text-xs font-extrabold tracking-[0.1em] uppercase opacity-70">Settlement</p>
-                  <p className="text-sm font-black">USD · EUR · GBP</p>
-                </div>
+                <Magnetic>
+                  <button
+                    type="button"
+                    onClick={() => setShowPublish((v) => !v)}
+                    className="kt-btn inline-flex items-center gap-2 rounded-full bg-(--tang) px-5 py-3.5 text-sm font-extrabold"
+                  >
+                    <Plus className="h-4 w-4" strokeWidth={2.75} />
+                    {showPublish ? "Close Form" : "Publish Service"}
+                  </button>
+                </Magnetic>
               </div>
             </div>
           </Reveal>
+
+          <AnimatePresence>
+            {showPublish && (
+              <motion.form
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                onSubmit={handlePublish}
+                className="kt-sticker mt-8 overflow-hidden rounded-[28px] bg-(--mint-soft) p-6"
+              >
+                <h2 className="kt-display text-2xl">List a service with preview picture</h2>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <input
+                    required
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="Service title (e.g. Next.js Audit)"
+                    className="rounded-2xl border-2 border-(--ink) bg-(--paper) px-4 py-3 font-bold"
+                  />
+                  <select
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value)}
+                    className="rounded-2xl border-2 border-(--ink) bg-(--paper) px-4 py-3 font-extrabold"
+                  >
+                    <option value="Engineering">Engineering</option>
+                    <option value="Design">Design</option>
+                    <option value="Motion">Motion</option>
+                    <option value="Audits">Audits</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={50}
+                    required
+                    value={newPrice}
+                    onChange={(e) => setNewPrice(e.target.value)}
+                    placeholder="Price (USD)"
+                    className="rounded-2xl border-2 border-(--ink) bg-(--paper) px-4 py-3 font-bold"
+                  />
+                  <input
+                    value={newTurnaround}
+                    onChange={(e) => setNewTurnaround(e.target.value)}
+                    placeholder="Turnaround (e.g. 5 days)"
+                    className="rounded-2xl border-2 border-(--ink) bg-(--paper) px-4 py-3 font-bold"
+                  />
+                </div>
+                <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_auto] lg:items-center">
+                  <input
+                    value={newDeliverables}
+                    onChange={(e) => setNewDeliverables(e.target.value)}
+                    placeholder="Deliverables (comma-separated, e.g. Figma file, React code, Tests)"
+                    className="rounded-2xl border-2 border-(--ink) bg-(--paper) px-4 py-3 font-bold"
+                  />
+                  <label className="kt-btn inline-flex cursor-pointer items-center gap-2 rounded-full bg-(--paper) px-5 py-3 text-sm font-extrabold">
+                    <ImagePlus className="h-4 w-4" /> Upload Service Picture
+                    <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
+                  </label>
+                </div>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={newImage.startsWith("data:") ? newImage : withBase(newImage)}
+                      alt="Service preview"
+                      className="h-14 w-24 rounded-xl border-2 border-(--ink) object-cover"
+                    />
+                    <span className="text-xs font-bold opacity-75">Preview thumbnail shown on Buyer &amp; Seller marketplaces</span>
+                  </div>
+                  <button type="submit" className="kt-btn rounded-full bg-(--ink) px-6 py-3 text-sm font-extrabold text-(--paper)">
+                    Publish to Marketplace
+                  </button>
+                </div>
+              </motion.form>
+            )}
+          </AnimatePresence>
 
           {/* Search & Filters */}
           <div className="kt-sticker mt-10 flex flex-col gap-4 rounded-[28px] bg-(--lilac-soft) p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
@@ -286,6 +356,15 @@ export default function MarketplacePage() {
                     </span>
                   </div>
 
+                  <div className="aspect-video w-full overflow-hidden border-b-[2.5px] border-(--ink) bg-white">
+                    <img
+                      src={item.image.startsWith("data:") ? item.image : withBase(item.image)}
+                      alt={item.title}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform duration-500 hover:scale-105"
+                    />
+                  </div>
+
                   <div className="p-5">
                     <h2 className="text-xl leading-snug font-black">{item.title}</h2>
                     <p className="mt-1.5 text-sm font-bold opacity-70">
@@ -316,23 +395,41 @@ export default function MarketplacePage() {
 
                 <div className="flex items-center justify-between border-t-[2.5px] border-(--ink) bg-(--mint-soft) px-5 py-4">
                   <div>
-                    <p className="text-xs font-extrabold tracking-wider uppercase opacity-60">Fixed milestone</p>
+                    <p className="text-xs font-extrabold tracking-wider uppercase opacity-60">
+                      {sharedDeals.filter((d) => d.title === item.title).length} active buyer order(s)
+                    </p>
                     <p className="kt-display text-3xl leading-none">
                       {formatMoney(item.usdPrice * cur.rate, cur.code, 0)}
                     </p>
                   </div>
-                  <Magnetic>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelected(item);
-                        setBookedId(null);
-                      }}
-                      className="kt-btn rounded-full bg-(--tang) px-5 py-2.5 text-sm font-extrabold text-(--ink)"
-                    >
-                      Book Escrow
-                    </button>
-                  </Magnetic>
+                  <div className="flex items-center gap-2">
+                    {item.id.startsWith("l-") && (
+                      <button
+                        type="button"
+                        aria-label="Remove listing"
+                        onClick={() => {
+                          const next = sharedListings.filter((l) => l.id !== item.id);
+                          setSharedListings(next);
+                          saveSharedListings(next);
+                        }}
+                        className="grid h-10 w-10 place-items-center rounded-full border-2 border-(--ink) bg-(--pink)"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                    <Magnetic>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelected(item);
+                          setBookedId(null);
+                        }}
+                        className="kt-btn rounded-full bg-(--tang) px-5 py-2.5 text-sm font-extrabold text-(--ink)"
+                      >
+                        Preview Deal
+                      </button>
+                    </Magnetic>
+                  </div>
                 </div>
               </motion.article>
             ))}
@@ -420,7 +517,7 @@ export default function MarketplacePage() {
                 <div className="mt-6 rounded-[20px] border-2 border-(--ink) bg-(--mint) p-4 text-center">
                   <p className="font-black">Draft escrow created!</p>
                   <p className="mt-1 text-sm font-bold opacity-80">Continue in your Escrow Workspace to fund via Stripe Connect.</p>
-                  <a href={ROUTES.escrow()} className="kt-btn mt-4 inline-block rounded-full bg-(--ink) px-6 py-3 text-sm font-extrabold text-(--paper)">
+                  <a href={withBase("/escrow")} className="kt-btn mt-4 inline-block rounded-full bg-(--ink) px-6 py-3 text-sm font-extrabold text-(--paper)">
                     Open Escrow Workspace
                   </a>
                 </div>
@@ -435,10 +532,49 @@ export default function MarketplacePage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setBookedId(selected.id)}
+                    onClick={() => {
+                      const sellerUser = getSessionUser();
+                      if (!sellerUser) {
+                        window.location.href = withBase("/login");
+                        return;
+                      }
+                      const id = `ESC-${Math.floor(4200 + Math.random() * 700)}`;
+                      const amount = Math.round(selected.usdPrice * cur.rate);
+                      saveSharedDeals([
+                        {
+                          id,
+                          title: selected.title,
+                          seller: selected.seller,
+                          buyer: "Pending Client",
+                          amount,
+                          currency: cur.code as "USD" | "EUR" | "GBP" | "INR",
+                          status: "funded",
+                          updatedAt: "Just now",
+                          deliverable: selected.deliverables.join(" · "),
+                          category: selected.category,
+                        },
+                        ...getSharedDeals(),
+                      ]);
+                      addDealMessage({
+                        dealId: id,
+                        senderRole: "seller",
+                        senderName: selected.seller,
+                        message: `Created escrow offer for "${selected.title}" (${formatMoney(amount, cur.code)}).`,
+                        type: "negotiation",
+                      });
+                      logPlatformEvent({
+                        actorRole: "seller",
+                        actorName: sellerUser.email.split("@")[0],
+                        action: "ESCROW_OFFER_SENT",
+                        targetId: id,
+                        summary: `Sent offer for "${selected.title}"`,
+                        amountLabel: formatMoney(amount, cur.code),
+                      });
+                      setBookedId(selected.id);
+                    }}
                     className="kt-btn rounded-full bg-(--tang) px-6 py-3 text-sm font-extrabold"
                   >
-                    Create Escrow Milestone
+                    {getSessionUser() ? "Send Escrow Offer" : "Log in as Seller to Send Offer"}
                   </button>
                 </div>
               )}
@@ -449,3 +585,5 @@ export default function MarketplacePage() {
     </PageShell>
   );
 }
+
+export default withTrpc(MarketplacePage);
