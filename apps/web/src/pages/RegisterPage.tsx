@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useMutation } from '@tanstack/react-query';
-import { trpc } from '../lib/trpc';
+import { trpcClient } from '../lib/trpc';
 import { useState } from 'react';
 import { Mail, Lock, User, Eye, EyeOff, AlertCircle, CheckCircle } from 'lucide-react';
 
@@ -18,7 +18,7 @@ export function RegisterPage() {
 
   const registerMutation = useMutation({
     mutationFn: (input: { email: string; password: string; displayName?: string }) =>
-      trpc.auth.register.mutate(input),
+      trpcClient.auth.register.mutate(input),
     onSuccess: () => {
       setSuccess(true);
       setTimeout(() => navigate({ to: '/dashboard' }), 2000);
@@ -158,7 +158,7 @@ export function RegisterPage() {
             </div>
 
             <div className="text-sm text-gray-600 dark:text-gray-400">
-              <p>By creating an account, you agree to our <Link to="/terms" className="text-primary hover:underline">Terms of Service</Link> and <Link to="/privacy" className="text-primary hover:underline">Privacy Policy</Link>.</p>
+              <p>By creating an account, you agree to our <a href="/terms" className="text-primary hover:underline">Terms of Service</a> and <a href="/privacy" className="text-primary hover:underline">Privacy Policy</a>.</p>
             </div>
 
             <div>

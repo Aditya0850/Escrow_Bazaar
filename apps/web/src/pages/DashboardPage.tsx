@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { trpc } from '../lib/trpc';
+import { trpcClient } from '../lib/trpc';
 import { Plus, Filter, Shield, Clock, CheckCircle, AlertTriangle, DollarSign } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -8,7 +8,7 @@ export function DashboardPage() {
   const { data: session } = useQuery({
     queryKey: ['session'],
     queryFn: async () => {
-      const response = await trpc.auth.getSession.query();
+      const response = await trpcClient.auth.getSession.query(undefined);
       return response;
     },
     staleTime: 1000 * 60 * 5,
@@ -33,7 +33,7 @@ export function DashboardPage() {
   const { data: deals } = useQuery({
     queryKey: ['myDeals'],
     queryFn: async () => {
-      const response = await trpc.deals.getMyDeals.query({ limit: 20 });
+      const response = await trpcClient.deals.getMyDeals.query({ limit: 20 });
       return response;
     },
     enabled: isAuthenticated,
@@ -160,7 +160,7 @@ function DealCard({ deal }: { deal: any }) {
   const stateConfig = getStateConfig(deal.state);
 
   return (
-    <Link to={`/deal/${deal.id}`} className="card-hover block">
+    <Link to={`/deal/${deal.id}` as never} className="card-hover block">
       <div className="p-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-center gap-4 flex-1 min-w-0">

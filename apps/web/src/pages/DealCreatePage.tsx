@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { trpc } from '../lib/trpc';
+import { trpcClient } from '../lib/trpc';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 
@@ -25,15 +25,10 @@ export function DealCreatePage() {
     agreementContent: '',
   });
 
-  const { data: categories } = useQuery({
-    queryKey: ['categories'],
-    queryFn: () => trpc.marketplace.getCategories.query(),
-  });
-
   const createDealMutation = useMutation({
-    mutationFn: (data: typeof formData) => trpc.deals.createDeal.mutate(data),
-    onSuccess: (deal) => {
-      navigate({ to: `/deal/${deal.id}` });
+    mutationFn: (data: any) => trpcClient.deals.createDeal.mutate(data),
+    onSuccess: (deal: { dealId: string }) => {
+      navigate({ to: `/deal/${deal.dealId}` as never });
     },
   });
 

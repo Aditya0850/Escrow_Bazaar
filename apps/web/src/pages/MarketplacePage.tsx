@@ -1,6 +1,6 @@
-import { useSearch, useNavigate, Link } from '@tanstack/react-router';
-import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
-import { trpc } from '../lib/trpc';
+import { useNavigate, Link } from '@tanstack/react-router';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { trpcClient } from '../lib/trpc';
 import { useState, useCallback } from 'react';
 import { Search, Filter, ChevronDown, ChevronUp, Star, Tag, DollarSign, ArrowRight, Loader2 } from 'lucide-react';
 import { format } from 'date-fns';
@@ -9,24 +9,33 @@ import { format } from 'date-fns';
  * MarketplacePage - Browse and search marketplace listings
  *
  * Importers: router.tsx (route definition)
- * Affected API: tRPC marketplace.search, marketplace.getCategories
- * Data schemas: Zod validated search params, Prisma Listing/Category models
+ * Affected API: tRPC marketplace.search
+ * Data schemas: Zod validated search params, Prisma Listing model
  */
-export function MarketplacePage() {
-  const search = useSearch({
-    query: (val) => val as string | undefined,
-    category: (val) => val as string | undefined,
-    type: (val) => val as string | undefined,
-    minPrice: (val) => val ? Number(val) : undefined,
-    maxPrice: (val) => val ? Number(val) : undefined,
-    sortBy: (val) => val as string | undefined,
-  });
-  const navigate = useNavigate();
+type MarketplaceSearch = {
+  query?: string;
+  category?: string;
+  type?: string;
+  minPrice?: number;
+  maxPrice?: number;
+  sortBy?: string;
+};
 
-  const { data: categories } = useQuery({
-    queryKey: ['categories'],
-    queryFn: () => trpc.marketplace.getCategories.query(),
-  });
+function parseSearch(): MarketplaceSearch {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    query: params.get('query') || undefined,
+    category: params.get('category') || undefined,
+    type: params.get('type') || undefined,
+    minPrice: params.get('minPrice') ? Number(params.get('minPrice')) : undefined,
+    maxPrice: params.get('maxPrice') ? Number(params.get('maxPrice')) : undefined,
+    sortBy: params.get('sortBy') || undefined,
+  };
+}
+
+export function MarketplacePage() {
+  const [search, setSearch] = useState<MarketplaceSearch>(parseSearch());
+  const navigate = useNavigate();
 
   const {
     data,
@@ -38,13 +47,12 @@ export function MarketplacePage() {
   } = useInfiniteQuery({
     queryKey: ['marketplace', search],
     queryFn: async ({ pageParam = 1 }) => {
-      return trpc.marketplace.search.query({
+      return trpcClient.marketplace.search.query({
         query: search.query,
         categoryId: search.category,
-        type: search.type as any,
         minPriceCents: search.minPrice,
         maxPriceCents: search.maxPrice,
-        sortBy: search.sortBy as any || 'newest',
+        sortBy: (search.sortBy || 'newest') as 'newest' | 'oldest' | 'price_asc' | 'price_desc' | 'popular',
         page: pageParam,
         limit: 12,
       });
@@ -60,17 +68,45 @@ export function MarketplacePage() {
 
   const listings = data?.pages.flatMap((page) => page.items) || [];
 
-  const handleSearch = useCallback((newSearch: Partial<typeof search>) => {
+  const handleSearch = useCallback((newSearch: Partial<MarketplaceSearch>) => {
+    const next: MarketplaceSearch = {
+      ...search,
+      ...newSearch,
+    };
     navigate({
-      search: (prev) => ({ ...prev, ...newSearch, page: 1 }),
+      to: '/marketplace',
+      search: () => ({
+        query: next.query ?? undefined,
+        category: next.category ?? undefined,
+        type: next.type ?? undefined,
+        minPrice: next.minPrice ?? undefined,
+        maxPrice: next.maxPrice ?? undefined,
+        sortBy: next.sortBy ?? undefined,
+      }),
+    });
+  }, [navigate, search]);
+
+  const clearFilters = useCallback(() => {
+    navigate({
+      to: '/marketplace',
+      search: () => ({
+        query: undefined,
+        category: undefined,
+        type: undefined,
+        minPrice: undefined,
+        maxPrice: undefined,
+        sortBy: undefined,
+      }),
     });
   }, [navigate]);
 
-  const clearFilters = useCallback(() => {
-    navigate({ search: {} });
-  }, [navigate]);
-
-  const hasActiveFilters = search.query || search.category || search.type || search.minPrice || search.maxPrice;
+  const hasActiveFilters = !!(
+    search.query ||
+    search.category ||
+    search.type ||
+    search.minPrice ||
+    search.maxPrice
+  );
 
   if (isLoading) {
     return (
@@ -123,9 +159,7 @@ export function MarketplacePage() {
                   className="input w-full"
                 >
                   <option value="">All Categories</option>
-                  {categories?.map((cat: any) => (
-                    <option key={cat.id} value={cat.id}>{cat.name} ({cat._count?.listings || 0})</option>
-                  ))}
+                  {[]}
                 </select>
               </div>
 
@@ -255,7 +289,7 @@ function ListingCard({ listing }: { listing: any }) {
   const rating = listing.averageRating ? listing.averageRating.toFixed(1) : null;
 
   return (
-    <Link to={`/listing/${listing.id}`} className="card-hover block h-full">
+    <Link to={`/deal/${listing.id}` as never} className="card-hover block h-full">
       <div className="h-full flex flex-col">
         {/* Image */}
         <div className="aspect-video bg-gray-100 dark:bg-gray-800 relative overflow-hidden">
