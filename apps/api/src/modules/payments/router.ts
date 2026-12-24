@@ -10,7 +10,7 @@
 
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
-import { PaymentState, Prisma } from '../../generated/prisma';
+import { PaymentState, Prisma } from '@prisma/client';
 import { Currency, getSupportedCurrencies } from '@escrow-pigeon/shared';
 import { router, publicProcedure, protectedProcedure, adminProcedure } from '../../shared/api/middleware';
 import { paymentService } from './index';

@@ -8,8 +8,8 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "concurrently \"pnpm --filter @escrow-pigeon/api dev\" \"pnpm --filter @escrow-pigeon/web dev\"",
-    "build": "pnpm --filter @escrow-pigeon/api build && pnpm --filter @escrow-pigeon/web build",
+    "dev": "concurrently --names \"API,OTP,Web,Landing\" -c \"blue,magenta,green,yellow\" \"pnpm --filter @escrow-pigeon/api dev\" \"pnpm --filter @escrow-pigeon/api otp-dev\" \"pnpm --filter @escrow-pigeon/web dev\" \"pnpm --filter @escrow-pigeon/landing dev\"",
+    "build": "pnpm --filter @escrow-pigeon/shared build && pnpm --filter @escrow-pigeon/ui build && pnpm --filter @escrow-pigeon/api build && pnpm --filter @escrow-pigeon/web build && pnpm --filter @escrow-pigeon/landing build",
     "test": "pnpm --filter @escrow-pigeon/api test && pnpm --filter @escrow-pigeon/web test",
     "lint": "pnpm --filter @escrow-pigeon/api lint && pnpm --filter @escrow-pigeon/web lint",
     "typecheck": "pnpm --filter @escrow-pigeon/api typecheck && pnpm --filter @escrow-pigeon/web typecheck",

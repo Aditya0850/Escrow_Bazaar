@@ -3,6 +3,8 @@
  * Main API server with tRPC endpoint, webhooks, and health checks
  */
 
+import 'dotenv/config';
+
 import fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
 import { fastifyCookie } from '@fastify/cookie';
 import { fastifyCors } from '@fastify/cors';

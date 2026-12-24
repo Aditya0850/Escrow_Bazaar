@@ -5,11 +5,12 @@ import type { AppRouter } from '@escrow-pigeon/api';
 export const trpc = createTRPCReact<AppRouter>();
 
 // Get API URL from environment or default to localhost:3000
-const getApiUrl = () => {
-  // In Astro, import.meta.env is available at build time
-  // For client-side, we need to use a different approach
+// Astro exposes client-safe env vars via the PUBLIC_ prefix
+const getApiUrl = (): string => {
   if (typeof window !== 'undefined') {
-    // Client-side: use the API_URL from a meta tag or default
+    // Client-side: check PUBLIC_API_URL env var or meta tag override
+    const publicUrl = (import.meta as any).env?.PUBLIC_API_URL;
+    if (publicUrl) return publicUrl;
     const meta = document.querySelector('meta[name="api-url"]');
     if (meta) return meta.getAttribute('content') || 'http://localhost:3000';
     return 'http://localhost:3000';

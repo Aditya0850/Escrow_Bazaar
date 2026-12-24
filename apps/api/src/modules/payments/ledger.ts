@@ -5,7 +5,7 @@
  * a running per-deal balanceAfterCents for financial audit & reconciliation.
  */
 
-import { LedgerEntryType, Prisma, PrismaClient } from '../../generated/prisma';
+import { LedgerEntryType, Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../../shared/infrastructure/database';
 
 export type LedgerDbClient = Prisma.TransactionClient | PrismaClient;

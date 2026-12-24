@@ -11,7 +11,7 @@
  */
 
 import Stripe from 'stripe';
-import { PaymentState, Prisma, StripeAccountStatus } from '../../generated/prisma';
+import { PaymentState, Prisma, StripeAccountStatus } from '@prisma/client';
 import { prisma } from '../../shared/infrastructure/database';
 import { extractStripeId, getStripeClient } from './stripe-client';
 import { appendLedgerEntry } from './ledger';

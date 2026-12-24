@@ -3,7 +3,7 @@
  * Prisma client with connection management
  */
 
-import { PrismaClient } from '../../../generated/prisma';
+import { PrismaClient } from '@prisma/client';
 import { getConfig } from '../../../config/schema';
 
 declare global {

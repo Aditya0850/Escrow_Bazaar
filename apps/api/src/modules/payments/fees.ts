@@ -7,7 +7,7 @@
  * (no floating-point rounding drift).
  */
 
-import { FeePayer, FeeRuleType, PrismaClient } from '../../generated/prisma';
+import { FeePayer, FeeRuleType, PrismaClient } from '@prisma/client';
 import { getConfig } from '../../config/schema';
 import { prisma } from '../../shared/infrastructure/database';
 

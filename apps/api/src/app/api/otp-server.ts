@@ -51,7 +51,7 @@ async function startOtpServer() {
   server.get('/health', healthPayload);
   server.get('/api/health', healthPayload);
 
-  const port = Number(process.env.PORT || 3000);
+  const port = Number(process.env.OTP_PORT || 3001);
   await server.listen({ port, host: '0.0.0.0' });
   console.log(`Escrow Pigeon Gmail OTP server listening on http://localhost:${port}`);
 }

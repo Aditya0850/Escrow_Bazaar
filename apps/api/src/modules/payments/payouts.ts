@@ -6,7 +6,7 @@
  * and admin manual payout triggers.
  */
 
-import { PaymentState, PayoutState, Prisma } from '../../generated/prisma';
+import { PaymentState, PayoutState, Prisma } from '@prisma/client';
 import { getConfig } from '../../config/schema';
 import { prisma } from '../../shared/infrastructure/database';
 import { toStripeAmount } from '@escrow-pigeon/shared';
