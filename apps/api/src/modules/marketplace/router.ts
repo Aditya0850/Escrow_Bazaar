@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
-import { router, protectedProcedure, adminProcedure, publicProcedure } from '../../shared/api/trpc';
+import { router, protectedProcedure, adminProcedure, publicProcedure } from '../../shared/api/middleware';
 import { marketplaceService, ListingFilters } from './index';
 import { ListingStatus, ListingType } from '@prisma/client';
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
-import { router, adminProcedure } from '../../shared/api/trpc';
+import { router, adminProcedure } from '../../shared/api/middleware';
 import { adminService, AdminFilters } from './index';
 import { UserRole } from '@prisma/client';
 

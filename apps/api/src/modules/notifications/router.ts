@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { router, protectedProcedure } from '../../shared/api/trpc';
+import { router, protectedProcedure } from '../../shared/api/middleware';
 import { notificationsService } from './index';
 import { NotificationType, NotificationChannel } from '@prisma/client';
 
