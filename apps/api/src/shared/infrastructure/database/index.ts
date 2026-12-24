@@ -3,7 +3,7 @@
  * Prisma client with connection management
  */
 
-import { PrismaClient } from '@escrow-pigeon/api/generated/prisma';
+import { PrismaClient } from '../../../generated/prisma';
 import { getConfig } from '../../../config/schema';
 
 declare global {

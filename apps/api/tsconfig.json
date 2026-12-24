@@ -8,7 +8,8 @@
       "@escrow-pigeon/shared": ["../../packages/shared/src/index.ts"],
       "@escrow-pigeon/shared/*": ["../../packages/shared/src/*"],
       "@escrow-pigeon/ui/*": ["../../packages/ui/src/*"],
-      "@escrow-pigeon/api/generated/prisma": ["src/generated/prisma"]
+      "@escrow-pigeon/api/generated/prisma": ["src/generated/prisma"],
+      "@prisma/client": ["src/generated/prisma"]
     },
     "types": ["node", "vitest/globals"]
   },

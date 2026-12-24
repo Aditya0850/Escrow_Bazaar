@@ -2,14 +2,14 @@ import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { router, adminProcedure } from '../../shared/api/middleware';
 import { adminService, AdminFilters } from './index';
-import { UserRole } from '@prisma/client';
+import { VerificationTier } from '@prisma/client';
 
 /**
  * adminRouter - tRPC procedures for platform administration
  *
  * Importers: root API router (apps/api/src/shared/api/router.ts)
- * Affected API: tRPC admin procedures for user management, stats, fee rules, payouts, admin actions log
- * Data schemas: Zod input validation, Prisma models (User, Deal, Payment, Listing, Dispute, FeeRule, AdminAction, PayoutSchedule), UserRole enum
+ * Affected API: tRPC admin procedures for user management, stats, fee rules, payouts
+ * Data schemas: Zod input validation, Prisma models (User, Deal, Payment, Listing, Dispute, FeeRule)
  */
 export const adminRouter = router({
   /**
@@ -25,9 +25,7 @@ export const adminRouter = router({
   getUsers: adminProcedure
     .input(
       z.object({
-        role: z.nativeEnum(UserRole).optional(),
-        verificationTier: z.string().optional(),
-        isActive: z.boolean().optional(),
+        verificationTier: z.nativeEnum(VerificationTier).optional(),
         search: z.string().optional(),
         page: z.number().min(1).default(1),
         limit: z.number().min(1).max(100).default(20),
@@ -57,19 +55,20 @@ export const adminRouter = router({
     .input(
       z.object({
         userId: z.string().cuid(),
-        role: z.nativeEnum(UserRole).optional(),
         verificationTier: z.string().optional(),
-        isActive: z.boolean().optional(),
         displayName: z.string().min(1).max(100).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
+      if (!ctx.session) {
+        throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Session required' });
+      }
       const { userId, ...data } = input;
       return adminService.updateUser(userId, data);
     }),
 
   /**
-   * Ban user
+   * Ban user (soft delete)
    */
   banUser: adminProcedure
     .input(
@@ -79,30 +78,22 @@ export const adminRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      return adminService.banUser(input.userId, ctx.session.user.id, input.reason);
+      if (!ctx.session) {
+        throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Session required' });
+      }
+      return adminService.banUser(input.userId, ctx.session.userId, input.reason);
     }),
 
   /**
-   * Unban user
+   * Unban user (restore soft delete)
    */
   unbanUser: adminProcedure
     .input(z.object({ userId: z.string().cuid() }))
     .mutation(async ({ ctx, input }) => {
-      return adminService.unbanUser(input.userId, ctx.session.user.id);
-    }),
-
-  /**
-   * Get admin actions log
-   */
-  getAdminActions: adminProcedure
-    .input(
-      z.object({
-        page: z.number().min(1).default(1),
-        limit: z.number().min(1).max(100).default(50),
-      })
-    )
-    .query(async ({ input }) => {
-      return adminService.getAdminActions(input.page, input.limit);
+      if (!ctx.session) {
+        throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Session required' });
+      }
+      return adminService.unbanUser(input.userId, ctx.session.userId);
     }),
 
   /**
@@ -182,11 +173,14 @@ export const adminRouter = router({
   }),
 
   /**
-   * Trigger manual payout (accepts Payout UUID, StripeAccount UUID, or Stripe acct_xxx ID)
+   * Trigger manual payout
    */
   triggerPayout: adminProcedure
     .input(z.object({ stripeAccountId: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
-      return adminService.triggerPayout(input.stripeAccountId, ctx.user.id);
+      if (!ctx.session) {
+        throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Session required' });
+      }
+      return adminService.triggerPayout(input.stripeAccountId, ctx.session.userId);
     }),
 });

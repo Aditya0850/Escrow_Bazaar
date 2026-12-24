@@ -4,7 +4,7 @@
  */
 
 import Redis from 'ioredis';
-import { getConfig } from '../../config/schema';
+import { getConfig } from '../../../config/schema';
 
 declare global {
   var redis: Redis | undefined;

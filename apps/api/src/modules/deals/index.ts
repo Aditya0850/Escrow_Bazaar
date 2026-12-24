@@ -5,6 +5,7 @@
 
 import { prisma } from '../../shared/infrastructure/database';
 import { redis } from '../../shared/infrastructure/cache';
+import { getVerificationLimits } from '../users';
 import { DealId, UserId, Email, Currency, Money, Percentage, InvitationToken, AgreementHash, IdempotencyKey } from '@escrow-pigeon/shared';
 import { ValidationError, NotFoundError, ForbiddenError, ConflictError, PaymentRequiredError } from '@escrow-pigeon/shared';
 
@@ -150,7 +151,6 @@ export class DealService {
     const amountCents = BigInt(input.amountCents);
     if (amountCents < 1000n) throw new ValidationError('Minimum deal amount is $10.00');
 
-    const { getVerificationLimits } = await import('../users');
     const buyerLimits = getVerificationLimits(buyer.verificationTier);
     if (amountCents > buyerLimits.maxDealAmountCents) {
       throw new ValidationError(`Deal amount exceeds your limit of $${buyerLimits.maxDealAmountCents / 100}`);
@@ -222,17 +222,19 @@ export class DealService {
     const invitation = JSON.parse(invitationData);
     if (invitation.dealId !== dealId) return null;
 
+    const contentJson = deal.agreements[0]?.contentJson as any;
+
     return {
       dealId: deal.id,
-      title: deal.agreements[0]?.contentJson?.title || '',
-      description: deal.agreements[0]?.contentJson?.description || '',
+      title: contentJson?.title || '',
+      description: contentJson?.description || '',
       amountCents: Number(deal.amountCents),
       currency: deal.currency,
-      type: deal.agreements[0]?.contentJson?.type || 'service',
-      creator: deal.buyer,
-      deliverables: deal.agreements[0]?.contentJson?.deliverables || [],
-      milestones: deal.agreements[0]?.contentJson?.milestones || [],
-      acceptanceWindowDays: deal.agreements[0]?.contentJson?.acceptanceWindowDays || 7,
+      type: contentJson?.type || 'service',
+      creator: deal.buyer as { id: string; displayName?: string; verificationTier: string },
+      deliverables: contentJson?.deliverables || [],
+      milestones: contentJson?.milestones || [],
+      acceptanceWindowDays: contentJson?.acceptanceWindowDays || 7,
       expiresAt: deal.expiresAt || new Date(Date.now() + 72 * 3600 * 1000),
     };
   }
@@ -326,24 +328,26 @@ export class DealService {
     const role = deal.buyerId === userId ? 'buyer' : 'seller';
     const counterparty = role === 'buyer' ? deal.seller : deal.buyer;
 
+    const contentJson = deal.agreements[0]?.contentJson as any;
+
     return {
       id: deal.id,
-      title: deal.agreements[0]?.contentJson?.title || '',
-      description: deal.agreements[0]?.contentJson?.description || '',
+      title: contentJson?.title || '',
+      description: contentJson?.description || '',
       amountCents: Number(deal.amountCents),
       currency: deal.currency,
       state: deal.state,
       role,
-      counterparty,
+      counterparty: counterparty as { id: string; displayName?: string; avatarUrl?: string; verificationTier: string },
       agreement: deal.agreements[0] ? {
         version: deal.agreements[0].version,
         contentHash: deal.agreements[0].contentHash,
-        content: deal.agreements[0].contentJson,
+        content: contentJson,
         buyerAccepted: deal.agreements[0].buyerAccepted,
         buyerAcceptedAt: deal.agreements[0].buyerAcceptedAt,
         sellerAccepted: deal.agreements[0].sellerAccepted,
         sellerAcceptedAt: deal.agreements[0].sellerAcceptedAt,
-      } : null,
+      } : undefined as any,
       milestones: deal.milestones,
       payment: deal.payments[0] ? { id: deal.payments[0].id, provider: deal.payments[0].provider, amountCents: Number(deal.payments[0].amountCents), currency: deal.payments[0].currency, state: deal.payments[0].state, authorizedAt: deal.payments[0].authorizedAt, capturedAt: deal.payments[0].capturedAt } : undefined,
       evidence: deal.evidence,
@@ -370,7 +374,7 @@ export class DealService {
     let nextCursor: string | undefined;
     if (deals.length > limit) { const nextDeal = deals.pop(); nextCursor = nextDeal!.id; }
 
-    return { items: deals.map(deal => ({ id: deal.id, title: deal.agreements[0]?.contentJson?.title || '', amountCents: Number(deal.amountCents), currency: deal.currency, state: deal.state, role: deal.buyerId === userId ? 'buyer' : 'seller', counterparty: deal.buyerId === userId ? deal.seller : deal.buyer, createdAt: deal.createdAt, updatedAt: deal.updatedAt })), nextCursor, hasMore: !!nextCursor };
+    return { items: deals.map(deal => { const cj = (deal.agreements[0]?.contentJson as any); return { id: deal.id, title: cj?.title || '', amountCents: Number(deal.amountCents), currency: deal.currency, state: deal.state, role: deal.buyerId === userId ? 'buyer' : 'seller', counterparty: deal.buyerId === userId ? deal.seller : deal.buyer, createdAt: deal.createdAt, updatedAt: deal.updatedAt }; }), nextCursor, hasMore: !!nextCursor };
   }
 
   static async getDealTimeline(userId: string, dealId: string, cursor?: string, limit = 50) {

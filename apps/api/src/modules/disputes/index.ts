@@ -1,19 +1,19 @@
 import { prisma } from '../../shared/infrastructure/database';
 import { TRPCError } from '@trpc/server';
-import { DisputeStatus, DisputeResolution, Prisma } from '@prisma/client';
+import { DisputeState, DisputeReason, DisputeDecision, Prisma } from '@prisma/client';
 
 /**
  * DisputesService - Handles dispute creation, evidence, resolution, and management
  *
  * Importers: disputes router, deals module (when dispute affects deal state)
  * Affected API: tRPC procedures for dispute CRUD, evidence, messages, resolution
- * Data schemas: Prisma models (Dispute, DisputeEvidence, DisputeMessage, Deal, DealTimeline), Zod validation
+ * Data schemas: Prisma models (Dispute, DisputeEvidence, Deal, DealTimelineEvent), Zod validation
  */
 export interface DisputeFilters {
-  status?: DisputeStatus;
+  state?: DisputeState;
   dealId?: string;
-  raisedById?: string;
-  assignedToId?: string;
+  openedById?: string;
+  assignedReviewerId?: string;
   page?: number;
   limit?: number;
 }
@@ -32,10 +32,9 @@ export class DisputesService {
    */
   async createDispute(params: {
     dealId: string;
-    raisedById: string;
-    reason: string;
-    description?: string;
-    evidence?: string[];
+    openedById: string;
+    reasonCategory: DisputeReason;
+    reasonDescription: string;
   }) {
     const deal = await prisma.deal.findUnique({
       where: { id: params.dealId },
@@ -47,7 +46,7 @@ export class DisputesService {
     }
 
     // Verify user is part of the deal
-    if (deal.buyerId !== params.raisedById && deal.sellerId !== params.raisedById) {
+    if (deal.buyerId !== params.openedById && deal.sellerId !== params.openedById) {
       throw new TRPCError({ code: 'FORBIDDEN', message: 'Only deal participants can raise disputes' });
     }
 
@@ -61,7 +60,7 @@ export class DisputesService {
 
     // Check for existing open dispute
     const existingDispute = await prisma.dispute.findFirst({
-      where: { dealId: params.dealId, status: { in: ['OPEN', 'UNDER_REVIEW', 'EVIDENCE_REQUIRED'] } },
+      where: { dealId: params.dealId, state: { in: ['OPEN', 'EVIDENCE_PERIOD', 'UNDER_REVIEW'] } },
     });
     if (existingDispute) {
       throw new TRPCError({ code: 'CONFLICT', message: 'An open dispute already exists for this deal' });
@@ -69,16 +68,12 @@ export class DisputesService {
 
     const dispute = await prisma.dispute.create({
       data: {
-        dealId: params.dealId,
-        raisedById: params.raisedById,
-        reason: params.reason,
-        description: params.description,
-        evidence: params.evidence || [],
-        status: 'OPEN',
-      },
-      include: {
-        deal: { select: { id: true, title: true, state: true, buyerId: true, sellerId: true } },
-        raisedBy: { select: { id: true, email: true, displayName: true } },
+        deal: { connect: { id: params.dealId } },
+        opener: { connect: { id: params.openedById } },
+        reasonCategory: params.reasonCategory as DisputeReason,
+        reasonDescription: params.reasonDescription,
+        state: 'OPEN' as DisputeState,
+        evidenceDeadline: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       },
     });
 
@@ -89,11 +84,11 @@ export class DisputesService {
     });
 
     // Create timeline event
-    await prisma.dealTimeline.create({
+    await prisma.dealTimelineEvent.create({
       data: {
         dealId: params.dealId,
         eventType: 'DISPUTE_OPENED',
-        metadata: { disputeId: dispute.id, raisedById: params.raisedById, reason: params.reason },
+        eventData: { disputeId: dispute.id, openedById: params.openedById, reason: params.reasonDescription },
       },
     });
 
@@ -111,14 +106,13 @@ export class DisputesService {
           include: {
             buyer: { select: { id: true, email: true, displayName: true } },
             seller: { select: { id: true, email: true, displayName: true } },
-            agreement: true,
-            payment: true,
+            agreements: { where: { version: 1 }, take: 1 },
+            payments: { orderBy: { createdAt: 'desc' }, take: 1 },
           },
         },
-        raisedBy: { select: { id: true, email: true, displayName: true } },
-        assignedTo: { select: { id: true, email: true, displayName: true } },
-        evidence: { orderBy: { createdAt: 'desc' } },
-        messages: { orderBy: { createdAt: 'asc' }, include: { sender: { select: { id: true, displayName: true } } } },
+        opener: { select: { id: true, email: true, displayName: true } },
+        assignedReviewer: { select: { id: true, email: true, displayName: true } },
+        evidence: { orderBy: { submittedAt: 'desc' } },
       },
     });
   }
@@ -127,13 +121,13 @@ export class DisputesService {
    * Get disputes with filters
    */
   async getDisputes(filters: DisputeFilters): Promise<PaginatedDisputes> {
-    const { status, dealId, raisedById, assignedToId, page = 1, limit = 20 } = filters;
+    const { state, dealId, openedById, assignedReviewerId, page = 1, limit = 20 } = filters;
 
     const where: Prisma.DisputeWhereInput = {
-      ...(status && { status }),
+      ...(state && { state }),
       ...(dealId && { dealId }),
-      ...(raisedById && { raisedById }),
-      ...(assignedToId && { assignedToId }),
+      ...(openedById && { openedBy: openedById }),
+      ...(assignedReviewerId && { assignedReviewerId }),
     };
 
     const [items, total] = await Promise.all([
@@ -143,9 +137,9 @@ export class DisputesService {
         skip: (page - 1) * limit,
         take: limit,
         include: {
-          deal: { select: { id: true, title: true, state: true } },
-          raisedBy: { select: { id: true, displayName: true } },
-          assignedTo: { select: { id: true, displayName: true } },
+          deal: { select: { id: true, state: true } },
+          opener: { select: { id: true, displayName: true } },
+          assignedReviewer: { select: { id: true, displayName: true } },
         },
       }),
       prisma.dispute.count({ where }),
@@ -159,13 +153,10 @@ export class DisputesService {
    */
   async addEvidence(params: {
     disputeId: string;
-    submittedById: string;
-    type: 'DOCUMENT' | 'SCREENSHOT' | 'MESSAGE' | 'FILE' | 'OTHER';
-    content?: string;
-    fileUrl?: string;
-    fileName?: string;
-    fileSize?: number;
-    mimeType?: string;
+    submittedBy: string;
+    type: string;
+    text?: string;
+    filesJson?: any;
   }) {
     const dispute = await prisma.dispute.findUnique({ where: { id: params.disputeId } });
     if (!dispute) {
@@ -174,65 +165,28 @@ export class DisputesService {
 
     // Verify user is part of the deal
     const deal = await prisma.deal.findUnique({ where: { id: dispute.dealId } });
-    if (!deal || (deal.buyerId !== params.submittedById && deal.sellerId !== params.submittedById)) {
+    if (!deal || (deal.buyerId !== params.submittedBy && deal.sellerId !== params.submittedBy)) {
       throw new TRPCError({ code: 'FORBIDDEN', message: 'Only deal participants can submit evidence' });
     }
 
     const evidence = await prisma.disputeEvidence.create({
       data: {
         disputeId: params.disputeId,
-        submittedById: params.submittedById,
-        type: params.type,
-        content: params.content,
-        fileUrl: params.fileUrl,
-        fileName: params.fileName,
-        fileSize: params.fileSize,
-        mimeType: params.mimeType,
+        submittedBy: params.submittedBy,
+        text: params.text,
+        filesJson: params.filesJson || [],
       },
     });
 
-    // Update dispute status to EVIDENCE_REQUIRED if it was OPEN
-    if (dispute.status === 'OPEN') {
+    // Update dispute state to EVIDENCE_PERIOD if it was OPEN
+    if (dispute.state === 'OPEN') {
       await prisma.dispute.update({
         where: { id: params.disputeId },
-        data: { status: 'EVIDENCE_REQUIRED' },
+        data: { state: 'EVIDENCE_PERIOD' },
       });
     }
 
     return evidence;
-  }
-
-  /**
-   * Add message to dispute
-   */
-  async addMessage(params: {
-    disputeId: string;
-    senderId: string;
-    content: string;
-  }) {
-    const dispute = await prisma.dispute.findUnique({ where: { id: params.disputeId } });
-    if (!dispute) {
-      throw new TRPCError({ code: 'NOT_FOUND', message: 'Dispute not found' });
-    }
-
-    // Verify user is part of the deal or assigned reviewer
-    const deal = await prisma.deal.findUnique({ where: { id: dispute.dealId } });
-    const isParticipant = deal && (deal.buyerId === params.senderId || deal.sellerId === params.senderId);
-    const isReviewer = dispute.assignedToId === params.senderId;
-    const isAdmin = false; // Would check admin role
-
-    if (!isParticipant && !isReviewer && !isAdmin) {
-      throw new TRPCError({ code: 'FORBIDDEN', message: 'Not authorized to message in this dispute' });
-    }
-
-    return prisma.disputeMessage.create({
-      data: {
-        disputeId: params.disputeId,
-        senderId: params.senderId,
-        content: params.content,
-      },
-      include: { sender: { select: { id: true, displayName: true } } },
-    });
   }
 
   /**
@@ -244,16 +198,16 @@ export class DisputesService {
       throw new TRPCError({ code: 'NOT_FOUND', message: 'Dispute not found' });
     }
 
-    // Verify reviewer exists and has appropriate role
+    // Verify reviewer exists and has appropriate tier
     const reviewer = await prisma.user.findUnique({ where: { id: reviewerId } });
-    if (!reviewer || !['ADMIN', 'MODERATOR'].includes(reviewer.role)) {
+    if (!reviewer || reviewer.verificationTier !== 'BUSINESS') {
       throw new TRPCError({ code: 'BAD_REQUEST', message: 'Invalid reviewer' });
     }
 
     return prisma.dispute.update({
       where: { id: disputeId },
-      data: { assignedToId: reviewerId, status: 'UNDER_REVIEW' },
-      include: { assignedTo: { select: { id: true, displayName: true } } },
+      data: { assignedReviewerId: reviewerId, state: 'UNDER_REVIEW' },
+      include: { assignedReviewer: { select: { id: true, displayName: true } } },
     });
   }
 
@@ -263,10 +217,8 @@ export class DisputesService {
   async resolveDispute(params: {
     disputeId: string;
     resolverId: string;
-    resolution: DisputeResolution;
-    resolutionNotes?: string;
-    refundAmountCents?: number;
-    releaseAmountCents?: number;
+    decision: DisputeDecision;
+    decisionRationale?: string;
   }) {
     const dispute = await prisma.dispute.findUnique({
       where: { id: params.disputeId },
@@ -278,37 +230,38 @@ export class DisputesService {
     }
 
     // Verify resolver is assigned reviewer or admin
-    const isReviewer = dispute.assignedToId === params.resolverId;
+    const isReviewer = dispute.assignedReviewerId === params.resolverId;
     const resolver = await prisma.user.findUnique({ where: { id: params.resolverId } });
-    const isAdmin = resolver && ['ADMIN', 'MODERATOR'].includes(resolver.role);
+    const isAdmin = resolver && resolver.verificationTier === 'BUSINESS';
 
     if (!isReviewer && !isAdmin) {
       throw new TRPCError({ code: 'FORBIDDEN', message: 'Only assigned reviewer or admin can resolve dispute' });
     }
 
-    if (dispute.status === 'RESOLVED') {
+    if (dispute.state === 'DECIDED') {
       throw new TRPCError({ code: 'BAD_REQUEST', message: 'Dispute already resolved' });
     }
 
     const resolvedDispute = await prisma.dispute.update({
       where: { id: params.disputeId },
       data: {
-        status: 'RESOLVED',
-        resolution: params.resolution,
-        resolutionNotes: params.resolutionNotes,
-        resolvedAt: new Date(),
-        resolvedById: params.resolverId,
+        state: 'DECIDED',
+        decision: params.decision,
+        decisionRationale: params.decisionRationale,
+        decidedAt: new Date(),
       },
     });
 
     // Update deal state based on resolution
     let newDealState = dispute.deal.state;
-    if (params.resolution === 'BUYER_WINS') {
-      newDealState = 'REFUNDED';
-    } else if (params.resolution === 'SELLER_WINS') {
+    if (params.decision === 'FULL_RELEASE') {
       newDealState = 'RELEASED';
-    } else if (params.resolution === 'PARTIAL_REFUND') {
+    } else if (params.decision === 'FULL_REFUND') {
+      newDealState = 'REFUNDED';
+    } else if (params.decision === 'PARTIAL_RELEASE') {
       newDealState = 'RESOLVED';
+    } else if (params.decision === 'NO_ACTION') {
+      newDealState = 'IN_PROGRESS';
     }
 
     await prisma.deal.update({
@@ -317,16 +270,14 @@ export class DisputesService {
     });
 
     // Create timeline event
-    await prisma.dealTimeline.create({
+    await prisma.dealTimelineEvent.create({
       data: {
         dealId: dispute.dealId,
         eventType: 'DISPUTE_RESOLVED',
-        metadata: {
+        eventData: {
           disputeId: params.disputeId,
-          resolution: params.resolution,
+          decision: params.decision,
           resolverId: params.resolverId,
-          refundAmountCents: params.refundAmountCents,
-          releaseAmountCents: params.releaseAmountCents,
         },
       },
     });
@@ -351,7 +302,7 @@ export class DisputesService {
 
     return prisma.dispute.update({
       where: { id: disputeId },
-      data: { status: 'ESCALATED', metadata: { escalationReason: reason, escalatedBy: userId, escalatedAt: new Date() } },
+      data: { state: 'UNDER_REVIEW' },
     });
   }
 
@@ -359,21 +310,21 @@ export class DisputesService {
    * Get dispute stats (admin)
    */
   async getStats() {
-    const [total, open, underReview, resolved, escalated] = await Promise.all([
+    const [total, open, underReview, decided, appealed] = await Promise.all([
       prisma.dispute.count(),
-      prisma.dispute.count({ where: { status: 'OPEN' } }),
-      prisma.dispute.count({ where: { status: 'UNDER_REVIEW' } }),
-      prisma.dispute.count({ where: { status: 'RESOLVED' } }),
-      prisma.dispute.count({ where: { status: 'ESCALATED' } }),
+      prisma.dispute.count({ where: { state: 'OPEN' } }),
+      prisma.dispute.count({ where: { state: 'UNDER_REVIEW' } }),
+      prisma.dispute.count({ where: { state: 'DECIDED' } }),
+      prisma.dispute.count({ where: { state: 'APPEALED' } }),
     ]);
 
     const resolutions = await prisma.dispute.groupBy({
-      by: ['resolution'],
-      where: { status: 'RESOLVED' },
+      by: ['decision'],
+      where: { state: 'DECIDED' },
       _count: true,
     });
 
-    return { total, open, underReview, resolved, escalated, resolutions };
+    return { total, open, underReview, decided, appealed, resolutions };
   }
 }
 

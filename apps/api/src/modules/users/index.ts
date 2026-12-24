@@ -13,8 +13,8 @@ import { ValidationError, NotFoundError } from '@escrow-pigeon/shared';
 export interface UserProfile {
   id: string;
   email: string;
-  displayName?: string;
-  avatarUrl?: string;
+  displayName: string | null;
+  avatarUrl: string | null;
   verificationTier: string;
   kycStatus: string;
   locale: string;
@@ -250,7 +250,7 @@ export class UserService {
       throw new ValidationError('User not found');
     }
 
-    const { verifyPassword } = await import('../auth');
+    const { verifyPassword } = await import('../auth/index.js');
     const valid = await verifyPassword(password, user.passwordHash);
     if (!valid) {
       throw new ValidationError('Invalid password');
@@ -266,7 +266,7 @@ export class UserService {
       },
     });
 
-    const { lucia } = await import('../auth');
+    const { lucia } = await import('../auth/index.js');
     await lucia.invalidateUserSessions(userId);
   }
 }

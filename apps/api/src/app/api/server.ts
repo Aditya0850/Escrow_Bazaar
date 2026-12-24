@@ -3,7 +3,7 @@
  * Main API server with tRPC endpoint, webhooks, and health checks
  */
 
-import fastify from 'fastify';
+import fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
 import { fastifyCookie } from '@fastify/cookie';
 import { fastifyCors } from '@fastify/cors';
 import { fastifyHelmet } from '@fastify/helmet';
@@ -105,7 +105,6 @@ export async function createServer() {
     noSniff: true,
     hidePoweredBy: true,
     dnsPrefetchControl: { allow: false },
-    expectCt: { maxAge: 86400, enforce: true },
     originAgentCluster: true,
   });
 
@@ -125,8 +124,7 @@ export async function createServer() {
     max: config.rateLimit.default.max,
     timeWindow: config.rateLimit.default.windowMs,
     hook: 'onRequest',
-    keyGenerator: (req) => req.ip,
-    errorMessage: 'Rate limit exceeded',
+    keyGenerator: (req: FastifyRequest) => req.ip,
     allowList: config.nodeEnv === 'development' ? ['127.0.0.1', '::1'] : [],
   });
 
@@ -135,9 +133,7 @@ export async function createServer() {
     max: config.rateLimit.auth.max,
     timeWindow: config.rateLimit.auth.windowMs,
     hook: 'onRequest',
-    keyGenerator: (req) => `auth:${req.ip}`,
-    errorMessage: 'Too many auth attempts, please try again later',
-    match: (req) => req.url.startsWith('/api/trpc/auth.'),
+    keyGenerator: (req: FastifyRequest) => `auth:${req.ip}`,
   });
 
   // Stricter rate limit for payment endpoints
@@ -145,9 +141,7 @@ export async function createServer() {
     max: config.rateLimit.payment.max,
     timeWindow: config.rateLimit.payment.windowMs,
     hook: 'onRequest',
-    keyGenerator: (req) => `payment:${req.ip}`,
-    errorMessage: 'Too many payment requests, please try again later',
-    match: (req) => req.url.startsWith('/api/trpc/payments.'),
+    keyGenerator: (req: FastifyRequest) => `payment:${req.ip}`,
   });
 
   await server.register(fastifySwagger, {
@@ -179,12 +173,11 @@ export async function createServer() {
     prefix: '/api/trpc',
     trpcOptions: {
       router: appRouter,
-      createContext: async (opts: { req: fastify.FastifyRequest; res: fastify.FastifyReply }) => {
+      createContext: async (opts: { req: FastifyRequest; res: FastifyReply }) => {
         const headers = new Headers();
         for (const [key, value] of Object.entries(opts.req.headers)) {
-          if (value !== undefined) {
-            headers.set(key, Array.isArray(value) ? value.join(', ') : value);
-          }
+          if (value === undefined) continue;
+          headers.set(key, Array.isArray(value) ? value.join(', ') : String(value));
         }
         const reqId = opts.req.id ?? crypto.randomUUID();
         return createContext({ headers, reqId });
@@ -263,10 +256,24 @@ export async function createServer() {
   // ============================================================================
 
   server.setErrorHandler((error, request, reply) => {
-    const statusCode = error.statusCode || 500;
-    const message = statusCode === 500 ? 'Internal server error' : error.message;
+    let statusCode = 500;
+    let message = 'Internal server error';
+    let code = 'INTERNAL_ERROR';
+
+    if (error instanceof Error) {
+      message = error.message;
+      code = 'INTERNAL_ERROR';
+      const err = error as unknown as { statusCode?: number; code?: string };
+      if (typeof err.statusCode === 'number') {
+        statusCode = err.statusCode;
+      }
+      if (typeof err.code === 'string') {
+        code = err.code;
+      }
+    }
+
     console.error('Request error:', error);
-    return reply.status(statusCode).send({ error: { code: error.code || 'INTERNAL_ERROR', message } });
+    return reply.status(statusCode).send({ error: { code, message } });
   });
 
   // ============================================================================
@@ -304,6 +311,6 @@ async function start() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (require.main === module) {
   start();
 }

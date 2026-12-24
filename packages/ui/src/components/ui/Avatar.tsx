@@ -48,12 +48,18 @@ export const Avatar = ({ className, src, alt, fallback, size = 'md', ...props }:
   );
 };
 
-export const AvatarGroup = ({ className, children, max = 4, ...props }: React.HTMLAttributes<HTMLDivElement>) => {
+export interface AvatarGroupProps extends React.HTMLAttributes<HTMLDivElement> {
+  className?: string;
+  max?: number;
+  children?: React.ReactNode;
+}
+
+export const AvatarGroup = ({ className, children, max = 4, ...props }: AvatarGroupProps) => {
   const kids = React.Children.toArray(children).slice(0, max);
   return (
     <div className={clsx('flex -space-x-2', className)} {...props}>
       {kids.map((child, index) =>
-        React.cloneElement(child as React.ReactElement, {
+        React.cloneElement(child as React.ReactElement<{ className?: string }>, {
           className: clsx('ring-2 ring-white dark:ring-gray-950', index === 0 && 'ring-0'),
         })
       )}

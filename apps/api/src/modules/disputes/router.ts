@@ -2,14 +2,14 @@ import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { router, protectedProcedure, adminProcedure } from '../../shared/api/middleware';
 import { disputesService, DisputeFilters } from './index';
-import { DisputeStatus, DisputeResolution } from '@prisma/client';
+import { DisputeState, DisputeDecision, DisputeReason } from '@prisma/client';
 
 /**
  * disputesRouter - tRPC procedures for dispute management
  *
  * Importers: root API router (apps/api/src/shared/api/router.ts)
- * Affected API: tRPC procedures for dispute CRUD, evidence, messages, escalation, resolution (protected + admin)
- * Data schemas: Zod input validation, Prisma models (Dispute, DisputeEvidence, DisputeMessage, Deal), DisputeStatus enum
+ * Affected API: tRPC procedures for dispute CRUD, evidence, escalation, resolution (protected + admin)
+ * Data schemas: Zod input validation, Prisma models (Dispute, DisputeEvidence, Deal), DisputeState enum
  */
 export const disputesRouter = router({
   /**
@@ -19,14 +19,13 @@ export const disputesRouter = router({
     .input(
       z.object({
         dealId: z.string().cuid(),
-        reason: z.string().min(5).max(200),
-        description: z.string().max(5000).optional(),
-        evidence: z.array(z.string().url()).max(10).default([]),
+        reasonCategory: z.nativeEnum(DisputeReason),
+        reasonDescription: z.string().min(5).max(2000),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const user = ctx.session.user;
-      return disputesService.createDispute({ ...input, raisedById: user.id });
+      const user = ctx.user;
+      return disputesService.createDispute({ ...input, openedById: user.id });
     }),
 
   /**
@@ -35,14 +34,14 @@ export const disputesRouter = router({
   getById: protectedProcedure
     .input(z.object({ id: z.string().cuid() }))
     .query(async ({ ctx, input }) => {
-      const user = ctx.session.user;
+      const user = ctx.user;
       const dispute = await disputesService.getDispute(input.id);
       if (!dispute) {
         throw new TRPCError({ code: 'NOT_FOUND', message: 'Dispute not found' });
       }
       // Verify user is part of the deal or admin
       const isParticipant = dispute.deal.buyerId === user.id || dispute.deal.sellerId === user.id;
-      const isAdmin = user.role === 'ADMIN' || user.role === 'MODERATOR';
+      const isAdmin = user.verificationTier === 'BUSINESS';
       if (!isParticipant && !isAdmin) {
         throw new TRPCError({ code: 'FORBIDDEN', message: 'Not authorized to view this dispute' });
       }
@@ -55,14 +54,14 @@ export const disputesRouter = router({
   getMyDisputes: protectedProcedure
     .input(
       z.object({
-        status: z.nativeEnum(DisputeStatus).optional(),
+        state: z.nativeEnum(DisputeState).optional(),
         page: z.number().min(1).default(1),
         limit: z.number().min(1).max(100).default(20),
       })
     )
     .query(async ({ ctx, input }) => {
-      const user = ctx.session.user;
-      return disputesService.getDisputes({ ...input, raisedById: user.id } as DisputeFilters);
+      const user = ctx.user;
+      return disputesService.getDisputes({ ...input, openedById: user.id } as DisputeFilters);
     }),
 
   /**
@@ -72,32 +71,14 @@ export const disputesRouter = router({
     .input(
       z.object({
         disputeId: z.string().cuid(),
-        type: z.enum(['DOCUMENT', 'SCREENSHOT', 'MESSAGE', 'FILE', 'OTHER']),
-        content: z.string().max(10000).optional(),
-        fileUrl: z.string().url().optional(),
-        fileName: z.string().max(255).optional(),
-        fileSize: z.number().max(50 * 1024 * 1024).optional(), // 50MB max
-        mimeType: z.string().optional(),
+        type: z.string().min(1).max(50),
+        text: z.string().max(10000).optional(),
+        filesJson: z.array(z.string()).default([]),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const user = ctx.session.user;
-      return disputesService.addEvidence({ ...input, submittedById: user.id });
-    }),
-
-  /**
-   * Add message to dispute
-   */
-  addMessage: protectedProcedure
-    .input(
-      z.object({
-        disputeId: z.string().cuid(),
-        content: z.string().min(1).max(5000),
-      })
-    )
-    .mutation(async ({ ctx, input }) => {
-      const user = ctx.session.user;
-      return disputesService.addMessage({ ...input, senderId: user.id });
+      const user = ctx.user;
+      return disputesService.addEvidence({ ...input, submittedBy: user.id });
     }),
 
   /**
@@ -111,7 +92,7 @@ export const disputesRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const user = ctx.session.user;
+      const user = ctx.user;
       return disputesService.escalateDispute(input.disputeId, user.id, input.reason);
     }),
 
@@ -125,10 +106,10 @@ export const disputesRouter = router({
   list: adminProcedure
     .input(
       z.object({
-        status: z.nativeEnum(DisputeStatus).optional(),
+        state: z.nativeEnum(DisputeState).optional(),
         dealId: z.string().cuid().optional(),
-        raisedById: z.string().cuid().optional(),
-        assignedToId: z.string().cuid().optional(),
+        openedById: z.string().cuid().optional(),
+        assignedReviewerId: z.string().cuid().optional(),
         page: z.number().min(1).default(1),
         limit: z.number().min(1).max(100).default(20),
       })
@@ -158,14 +139,12 @@ export const disputesRouter = router({
     .input(
       z.object({
         disputeId: z.string().cuid(),
-        resolution: z.nativeEnum(DisputeResolution),
-        resolutionNotes: z.string().max(5000).optional(),
-        refundAmountCents: z.number().min(0).optional(),
-        releaseAmountCents: z.number().min(0).optional(),
+        decision: z.nativeEnum(DisputeDecision),
+        decisionRationale: z.string().max(5000).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const user = ctx.session.user;
+      const user = ctx.user;
       return disputesService.resolveDispute({ ...input, resolverId: user.id });
     }),
 

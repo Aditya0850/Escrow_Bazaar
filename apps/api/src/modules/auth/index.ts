@@ -3,7 +3,7 @@
  * Session-based auth with Argon2 password hashing and MFA support
  */
 
-import { Lucia, DatabaseSession, DatabaseUser } from 'lucia';
+import { Lucia, DatabaseSession, DatabaseUser, TimeSpan } from 'lucia';
 import { argon2id, hash, verify } from 'argon2';
 import { prisma } from '../../shared/infrastructure/database';
 import { redis } from '../../shared/infrastructure/cache';
@@ -25,6 +25,7 @@ interface LuciaUserAttributes {
 
 declare module 'lucia' {
   interface Register {
+    Lucia: Lucia<SessionData, LuciaUserAttributes>;
     DatabaseUserAttributes: LuciaUserAttributes;
     DatabaseSessionAttributes: SessionData;
   }
@@ -153,7 +154,7 @@ function createLucia() {
   const config = getConfig();
 
   const adapter = {
-    async getSessionAndUser(sessionId: string) {
+    async getSessionAndUser(sessionId: string): Promise<[DatabaseSession | null, DatabaseUser | null]> {
       const session = await prisma.session.findUnique({
         where: { id: sessionId },
         include: { user: true },
@@ -165,24 +166,22 @@ function createLucia() {
         return [null, null];
       }
 
-      return [
-        {
-          id: session.id,
-          userId: session.userId,
-          expiresAt: session.expiresAt,
-          attributes: { userId: session.userId, createdAt: session.createdAt, expiresAt: session.expiresAt },
-        } as DatabaseSession,
-        {
-          id: session.user.id,
-          attributes: {
-            id: session.user.id,
-            email: session.user.email,
-            emailVerified: session.user.emailVerified,
-            verificationTier: session.user.verificationTier,
-            mfaEnabled: session.user.mfaEnabled,
-          },
-        } as DatabaseUser,
-      ];
+      const dbSession: DatabaseSession = {
+        id: session.id,
+        userId: session.userId,
+        expiresAt: session.expiresAt,
+        attributes: { userId: session.userId, createdAt: session.createdAt, expiresAt: session.expiresAt },
+      };
+      const dbUser: DatabaseUser = {
+        id: session.user.id,
+        attributes: {
+          email: session.user.email,
+          emailVerified: session.user.emailVerified,
+          verificationTier: session.user.verificationTier,
+          mfaEnabled: session.user.mfaEnabled,
+        },
+      };
+      return [dbSession, dbUser];
     },
 
     async getUserSessions(userId: string) {
@@ -237,12 +236,10 @@ function createLucia() {
         secure: config.auth.cookieSecure,
         sameSite: 'lax',
         domain: config.auth.cookieDomain,
-        httpOnly: true,
-        maxAge: 60 * 60 * 24 * config.auth.sessionTtlDays,
         path: '/',
       },
     },
-    sessionExpiresIn: { days: config.auth.sessionTtlDays },
+    sessionExpiresIn: new TimeSpan(config.auth.sessionTtlDays, 'd'),
     getSessionAttributes: (attributes) => attributes,
     getUserAttributes: (attributes) => attributes,
   });
