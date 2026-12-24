@@ -1,33 +1,34 @@
-import { useSearch, useNavigate, Link } from '@tanstack/react-router';
+import { useParams, useNavigate, Link } from '@tanstack/react-router';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { trpc } from '../lib/trpc';
+import { trpcClient } from '../lib/trpc';
 import { useState } from 'react';
 import { Shield, CheckCircle, AlertTriangle, Clock, DollarSign, MessageSquare, FileText, ArrowLeft, MoreHorizontal } from 'lucide-react';
 import { format } from 'date-fns';
 
 export function DealPage() {
-  const { dealId } = useSearch({ dealId: (val) => val as string });
-  const search = useSearch({ token: (val) => val as string | undefined });
+  const { dealId } = useParams({ from: '/deal/$dealId' });
+  const searchParams = new URLSearchParams(window.location.search);
+  const token = searchParams.get('token') || undefined;
   const navigate = useNavigate();
 
   const { data: deal } = useQuery({
     queryKey: ['deal', dealId],
     queryFn: async () => {
-      const response = await trpc.deals.getDeal.query({ dealId });
+      const response = await trpcClient.deals.getDeal.query({ dealId });
       return response;
     },
     enabled: !!dealId,
   });
 
   const acceptMutation = useMutation({
-    mutationFn: () => trpc.deals.acceptInvitation.mutate({ dealId, invitationToken: search.token || '' }),
+    mutationFn: () => trpcClient.deals.acceptInvitation.mutate({ dealId, invitationToken: token || '' }),
     onSuccess: () => {
-      navigate({ to: `/deal/${dealId}` });
+      navigate({ to: `/deal/${dealId}` as never });
     },
   });
 
   const declineMutation = useMutation({
-    mutationFn: () => trpc.deals.declineInvitation.mutate({ dealId, invitationToken: search.token || '' }),
+    mutationFn: () => trpcClient.deals.declineInvitation.mutate({ dealId, invitationToken: token || '' }),
     onSuccess: () => {
       navigate({ to: '/dashboard' });
     },
@@ -44,7 +45,7 @@ export function DealPage() {
     );
   }
 
-  const isInvited = deal.state === 'INVITED' && search.token;
+  const isInvited = deal.state === 'INVITED' && !!token;
   const isAccepted = deal.state === 'ACCEPTED';
   const isPaymentPending = deal.state === 'PAYMENT_PENDING';
   const isFundsSecured = deal.state === 'PAYMENT_AUTHORIZED';
@@ -133,7 +134,7 @@ export function DealPage() {
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Agreement v{deal.agreement.version}</h3>
                   <div className="flex items-center gap-2">
-                    <Link to={`/deal/${dealId}/agreement`} className="text-sm text-primary hover:underline">View Agreement</Link>
+                    <Link to={`/deal/${dealId}/agreement` as never} className="text-sm text-primary hover:underline">View Agreement</Link>
                   </div>
                 </div>
                 <div className="space-y-3 text-sm">
@@ -244,14 +245,12 @@ export function DealPage() {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Counterparty</h3>
               <div className="flex items-center gap-4">
                 <div className="w-16 h-16 rounded-full bg-primary-light dark:bg-primary/20 flex items-center justify-center text-2xl font-bold text-primary">
-                  {deal.counterparty?.displayName?.charAt(0)?.toUpperCase() || deal.counterparty?.email?.charAt(0)?.toUpperCase()}
+                  {deal.counterparty?.displayName?.charAt(0)?.toUpperCase() || '?'}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-gray-900 dark:text-white truncate">{deal.counterparty?.displayName || deal.counterparty?.email}</p>
-                  <p className="text-sm text-gray-500 dark:text-gray-400">{deal.counterparty?.email}</p>
+                  <p className="font-semibold text-gray-900 dark:text-white truncate">{deal.counterparty?.displayName || 'Unknown'}</p>
                   <div className="flex items-center gap-2 mt-2">
                     <span className="badge-primary">{deal.counterparty?.verificationTier || 'Basic'}</span>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">Joined {format(new Date(deal.counterparty?.createdAt || Date.now()), 'MMM yyyy')}</span>
                   </div>
                 </div>
               </div>

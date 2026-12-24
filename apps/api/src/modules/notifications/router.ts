@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { router, protectedProcedure } from '../../shared/api/trpc';
+import { router, protectedProcedure } from '../../shared/api/middleware';
 import { notificationsService } from './index';
-import { NotificationType, NotificationChannel } from '@prisma/client';
+import { NotificationType } from '@prisma/client';
 
 /**
  * notificationsRouter - tRPC procedures for notification management
@@ -23,14 +23,14 @@ export const notificationsRouter = router({
       })
     )
     .query(async ({ ctx, input }) => {
-      return notificationsService.getNotifications(ctx.session.user.id, input.page, input.limit, input.unreadOnly);
+      return notificationsService.getNotifications(ctx.user.id, input.page, input.limit, input.unreadOnly);
     }),
 
   /**
    * Get unread notification count
    */
   getUnreadCount: protectedProcedure.query(async ({ ctx }) => {
-    const result = await notificationsService.getNotifications(ctx.session.user.id, 1, 1, true);
+    const result = await notificationsService.getNotifications(ctx.user.id, 1, 1, true);
     return { count: result.unreadCount };
   }),
 
@@ -40,14 +40,14 @@ export const notificationsRouter = router({
   markAsRead: protectedProcedure
     .input(z.object({ notificationId: z.string().cuid() }))
     .mutation(async ({ ctx, input }) => {
-      return notificationsService.markAsRead(ctx.session.user.id, input.notificationId);
+      return notificationsService.markAsRead(ctx.user.id, input.notificationId);
     }),
 
   /**
    * Mark all notifications as read
    */
   markAllAsRead: protectedProcedure.mutation(async ({ ctx }) => {
-    return notificationsService.markAllAsRead(ctx.session.user.id);
+    return notificationsService.markAllAsRead(ctx.user.id);
   }),
 
   /**
@@ -56,14 +56,14 @@ export const notificationsRouter = router({
   deleteNotification: protectedProcedure
     .input(z.object({ notificationId: z.string().cuid() }))
     .mutation(async ({ ctx, input }) => {
-      return notificationsService.deleteNotification(ctx.session.user.id, input.notificationId);
+      return notificationsService.deleteNotification(ctx.user.id, input.notificationId);
     }),
 
   /**
    * Get notification preferences
    */
   getPreferences: protectedProcedure.query(async ({ ctx }) => {
-    return notificationsService.getPreferences(ctx.session.user.id);
+    return notificationsService.getPreferences(ctx.user.id);
   }),
 
   /**
@@ -78,6 +78,6 @@ export const notificationsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      return notificationsService.updatePreferences(ctx.session.user.id, input);
+      return notificationsService.updatePreferences(ctx.user.id, input);
     }),
 });

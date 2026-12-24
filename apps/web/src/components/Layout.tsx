@@ -1,6 +1,6 @@
 import { Outlet, Link, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { trpc } from '../lib/trpc';
+import { trpcClient } from '../lib/trpc';
 import { Menu, X, User, LogOut, LayoutDashboard, ShoppingBag, Settings, Store, Bell } from 'lucide-react';
 import { useState } from 'react';
 
@@ -11,7 +11,7 @@ export function Layout() {
   const { data: session } = useQuery({
     queryKey: ['session'],
     queryFn: async () => {
-      const response = await trpc.auth.getSession.query();
+      const response = await trpcClient.auth.getSession.query(undefined);
       return response;
     },
     staleTime: 1000 * 60 * 5,
@@ -19,7 +19,7 @@ export function Layout() {
 
   const { data: unreadCount } = useQuery({
     queryKey: ['unreadCount'],
-    queryFn: () => trpc.notifications.getUnreadCount.query(),
+    queryFn: () => trpcClient.notifications.getUnreadCount.query(undefined),
     enabled: !!session?.user,
     refetchInterval: 30000,
   });
@@ -28,7 +28,7 @@ export function Layout() {
   const isAuthenticated = !!user;
 
   const handleLogout = async () => {
-    await trpc.auth.logout.mutate();
+    await trpcClient.auth.logout.mutate(undefined);
     navigate({ to: '/' });
   };
 
@@ -50,15 +50,15 @@ export function Layout() {
               <Link to="/" className="text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
                 Features
               </Link>
-              <Link to="/#how-it-works" className="text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+              <a href="/#how-it-works" className="text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
                 How It Works
-              </Link>
-              <Link to="/#pricing" className="text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+              </a>
+              <a href="/#pricing" className="text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
                 Pricing
-              </Link>
+              </a>
               {isAuthenticated && (
                 <>
-                  <Link to="/marketplace" className="flex items-center gap-1 text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+                  <Link to="/marketplace" search={{ query: undefined, category: undefined, type: undefined, minPrice: undefined, maxPrice: undefined, sortBy: undefined } as never} className="flex items-center gap-1 text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
                     <Store className="h-4 w-4" />
                     Marketplace
                   </Link>
@@ -73,7 +73,7 @@ export function Layout() {
             <div className="flex items-center gap-4">
               {isAuthenticated ? (
                 <>
-                  <Link to="/notifications" className="hidden sm:block relative p-2 text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white transition-colors">
+                  <Link to="/notifications" search={{ page: 1, unread: false }} className="hidden sm:block relative p-2 text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white transition-colors">
                     <Bell className="h-5 w-5" />
                     {unreadCount && unreadCount.count > 0 && (
                       <span className="absolute -top-1 -right-1 w-5 h-5 bg-error text-white text-xs font-medium rounded-full flex items-center justify-center">
@@ -111,13 +111,13 @@ export function Layout() {
             <div className="md:hidden py-4 border-t border-gray-200 dark:border-gray-800">
               <nav className="flex flex-col gap-4">
                 <Link to="/" className="px-4 py-2 text-base font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">Features</Link>
-                <Link to="/#how-it-works" className="px-4 py-2 text-base font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">How It Works</Link>
-                <Link to="/#pricing" className="px-4 py-2 text-base font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">Pricing</Link>
+                <a href="/#how-it-works" className="px-4 py-2 text-base font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">How It Works</a>
+                <a href="/#pricing" className="px-4 py-2 text-base font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">Pricing</a>
                 {isAuthenticated ? (
                   <>
-                    <Link to="/marketplace" className="px-4 py-2 text-base font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white flex items-center gap-2"><Store className="h-5 w-5" /> Marketplace</Link>
+                    <Link to="/marketplace" search={{ query: undefined, category: undefined, type: undefined, minPrice: undefined, maxPrice: undefined, sortBy: undefined } as never} className="px-4 py-2 text-base font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white flex items-center gap-2"><Store className="h-5 w-5" /> Marketplace</Link>
                     <Link to="/dashboard" className="px-4 py-2 text-base font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white flex items-center gap-2"><LayoutDashboard className="h-5 w-5" /> Dashboard</Link>
-                    <Link to="/notifications" className="px-4 py-2 text-base font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white flex items-center gap-2 relative">
+                    <Link to="/notifications" search={{ page: 1, unread: false }} className="px-4 py-2 text-base font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white flex items-center gap-2 relative">
                       <Bell className="h-5 w-5" />
                       Notifications
                       {unreadCount && unreadCount.count > 0 && (
@@ -162,18 +162,18 @@ export function Layout() {
             <div>
               <h3 className="font-semibold text-gray-900 dark:text-white">Product</h3>
               <ul className="mt-4 space-y-2 text-sm text-gray-600 dark:text-gray-400">
-                <li><Link to="/#features" className="hover:text-gray-900 dark:hover:text-white">Features</Link></li>
-                <li><Link to="/#pricing" className="hover:text-gray-900 dark:hover:text-white">Pricing</Link></li>
-                <li><Link to="/#how-it-works" className="hover:text-gray-900 dark:hover:text-white">How It Works</Link></li>
-                <li><Link to="/marketplace" className="hover:text-gray-900 dark:hover:text-white">Marketplace</Link></li>
+                <li><a href="/#features" className="hover:text-gray-900 dark:hover:text-white">Features</a></li>
+                <li><a href="/#pricing" className="hover:text-gray-900 dark:hover:text-white">Pricing</a></li>
+                <li><a href="/#how-it-works" className="hover:text-gray-900 dark:hover:text-white">How It Works</a></li>
+                <li><Link to="/marketplace" search={{ query: undefined, category: undefined, type: undefined, minPrice: undefined, maxPrice: undefined, sortBy: undefined } as never} className="hover:text-gray-900 dark:hover:text-white">Marketplace</Link></li>
               </ul>
             </div>
             <div>
               <h3 className="font-semibold text-gray-900 dark:text-white">Company</h3>
               <ul className="mt-4 space-y-2 text-sm text-gray-600 dark:text-gray-400">
-                <li><Link href="#" className="hover:text-gray-900 dark:hover:text-white">About</Link></li>
-                <li><Link href="#" className="hover:text-gray-900 dark:hover:text-white">Blog</Link></li>
-                <li><Link href="#" className="hover:text-gray-900 dark:hover:text-white">Careers</Link></li>
+                <li><a href="#" className="hover:text-gray-900 dark:hover:text-white">About</a></li>
+                <li><a href="#" className="hover:text-gray-900 dark:hover:text-white">Blog</a></li>
+                <li><a href="#" className="hover:text-gray-900 dark:hover:text-white">Careers</a></li>
               </ul>
             </div>
           </div>

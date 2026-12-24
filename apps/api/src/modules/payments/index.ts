@@ -13,7 +13,7 @@ import {
   Prisma,
   StripeAccountStatus,
   StripeAccountType,
-} from '../../generated/prisma';
+} from '@prisma/client';
 import { Currency, toStripeAmount } from '@escrow-pigeon/shared';
 import { prisma } from '../../shared/infrastructure/database';
 import { getConfig } from '../../config/schema';

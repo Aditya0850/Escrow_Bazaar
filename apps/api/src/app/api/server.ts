@@ -3,30 +3,26 @@
  * Main API server with tRPC endpoint, webhooks, and health checks
  */
 
+import 'dotenv/config';
+
 import fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
 import { fastifyCookie } from '@fastify/cookie';
 import { fastifyCors } from '@fastify/cors';
 import { fastifyHelmet } from '@fastify/helmet';
-import fastifyRateLimit from '@fastify/rate-limit';
+import { fastifyRateLimit } from '@fastify/rate-limit';
 import { fastifySensible } from '@fastify/sensible';
 import { fastifySwagger } from '@fastify/swagger';
 import { fastifySwaggerUi } from '@fastify/swagger-ui';
 import { fastifyTRPCPlugin } from '@trpc/server/adapters/fastify';
-import type Stripe from 'stripe';
-
-// Extend FastifyInstance to include Stripe
-declare module 'fastify' {
-  interface FastifyInstance {
-    stripe: Stripe;
-  }
-}
+import Stripe from 'stripe';
 import { createContext } from '../../shared/api/context';
 import { appRouter } from '../../shared/api/router';
 import { getConfig } from '../../config/schema';
 import { prisma } from '../../shared/infrastructure/database';
 import { disconnectPrisma } from '../../shared/infrastructure/database';
 import { disconnectRedis } from '../../shared/infrastructure/cache';
-// import { lucia } from '../../modules/auth';
+import { lucia } from '../../modules/auth';
+import { registerOtpRoutes } from '../../modules/auth/otpMailer';
 import { paymentService } from '../../modules/payments';
 import { getStripeClient } from '../../modules/payments/stripe-client';
 
@@ -48,11 +44,11 @@ export async function createServer() {
     ajv: { customOptions: { strict: 'log' } },
   });
 
-  // Initialize shared Stripe client (uses config.stripe.secretKey & apiVersion)
+  // Initialize shared Stripe client
   const stripe = getStripeClient();
 
   // Attach Stripe to server for webhook access
-  server.decorate('stripe', stripe);
+  (server as any).stripe = stripe;
 
   // Plugins
   await server.register(fastifySensible);
@@ -133,10 +129,22 @@ export async function createServer() {
     hook: 'onRequest',
     keyGenerator: (req: FastifyRequest) => req.ip,
     allowList: config.nodeEnv === 'development' ? ['127.0.0.1', '::1'] : [],
-    errorResponseBuilder: (req, context) => ({
-      error: 'Rate limit exceeded',
-      retryAfter: context.after,
-    }),
+  });
+
+  // Stricter rate limit for auth endpoints
+  await server.register(fastifyRateLimit, {
+    max: config.rateLimit.auth.max,
+    timeWindow: config.rateLimit.auth.windowMs,
+    hook: 'onRequest',
+    keyGenerator: (req: FastifyRequest) => `auth:${req.ip}`,
+  });
+
+  // Stricter rate limit for payment endpoints
+  await server.register(fastifyRateLimit, {
+    max: config.rateLimit.payment.max,
+    timeWindow: config.rateLimit.payment.windowMs,
+    hook: 'onRequest',
+    keyGenerator: (req: FastifyRequest) => `payment:${req.ip}`,
   });
 
   await server.register(fastifySwagger, {
@@ -164,6 +172,8 @@ export async function createServer() {
   // tRPC Endpoint
   // ============================================================================
 
+  registerOtpRoutes(server);
+
   await server.register(fastifyTRPCPlugin, {
     prefix: '/api/trpc',
     trpcOptions: {
@@ -171,9 +181,8 @@ export async function createServer() {
       createContext: async (opts: { req: FastifyRequest; res: FastifyReply }) => {
         const headers = new Headers();
         for (const [key, value] of Object.entries(opts.req.headers)) {
-          if (value !== undefined) {
-            headers.set(key, Array.isArray(value) ? value.join(', ') : value);
-          }
+          if (value === undefined) continue;
+          headers.set(key, Array.isArray(value) ? value.join(', ') : String(value));
         }
         const reqId = opts.req.id ?? crypto.randomUUID();
         return createContext({ headers, reqId });
@@ -215,7 +224,7 @@ export async function createServer() {
 
       let event: Stripe.Event;
       try {
-        event = server.stripe.webhooks.constructEvent(
+        event = stripe.webhooks.constructEvent(
           request.body,
           signature,
           webhookConfig.stripe.webhookSecret
@@ -251,12 +260,25 @@ export async function createServer() {
   // Error Handling
   // ============================================================================
 
-  server.setErrorHandler((error: unknown, request, reply) => {
-    const err = error as { statusCode?: number; message?: string; code?: string };
-    const statusCode = err.statusCode || 500;
-    const message = statusCode === 500 ? 'Internal server error' : (err.message || 'Unknown error');
+  server.setErrorHandler((error, request, reply) => {
+    let statusCode = 500;
+    let message = 'Internal server error';
+    let code = 'INTERNAL_ERROR';
+
+    if (error instanceof Error) {
+      message = error.message;
+      code = 'INTERNAL_ERROR';
+      const err = error as unknown as { statusCode?: number; code?: string };
+      if (typeof err.statusCode === 'number') {
+        statusCode = err.statusCode;
+      }
+      if (typeof err.code === 'string') {
+        code = err.code;
+      }
+    }
+
     console.error('Request error:', error);
-    return reply.status(statusCode).send({ error: { code: err.code || 'INTERNAL_ERROR', message } });
+    return reply.status(statusCode).send({ error: { code, message } });
   });
 
   // ============================================================================

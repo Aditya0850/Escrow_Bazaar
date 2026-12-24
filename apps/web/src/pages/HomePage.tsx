@@ -28,7 +28,7 @@ export function HomePage() {
                 Join the Waitlist
                 <ArrowRight className="h-5 w-5" />
               </Link>
-              <Link to="#demo" className="btn-outline btn-lg">Watch Demo</Link>
+              <a href="#demo" className="btn-outline btn-lg">Watch Demo</a>
             </div>
 
             <div className="mt-16 flex flex-wrap items-center justify-center gap-8 text-sm text-gray-500 dark:text-gray-400 animate-fade-in">
@@ -179,9 +179,9 @@ export function HomePage() {
             <Link to="/register" className="btn-primary btn-lg bg-blue-500 hover:bg-blue-600">
               Join Waitlist
             </Link>
-            <Link to="#demo" className="btn-ghost btn-lg border-gray-700 text-gray-300 hover:bg-gray-800 hover:text-white">
+            <a href="#demo" className="btn-ghost btn-lg border-gray-700 text-gray-300 hover:bg-gray-800 hover:text-white">
               Book a Demo
-            </Link>
+            </a>
           </div>
         </div>
       </section>

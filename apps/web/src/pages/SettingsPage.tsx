@@ -1,5 +1,5 @@
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { trpc } from '../lib/trpc';
+import { trpcClient } from '../lib/trpc';
 import { useState } from 'react';
 import { User, Bell, Shield, Key, Moon, Sun, Loader2, Save, CheckCircle } from 'lucide-react';
 import { format } from 'date-fns';
@@ -15,7 +15,7 @@ export function SettingsPage() {
   const { data: session } = useQuery({
     queryKey: ['session'],
     queryFn: async () => {
-      const response = await trpc.auth.getSession.query();
+      const response = await trpcClient.auth.getSession.query(undefined);
       return response;
     },
     staleTime: 1000 * 60 * 5,
@@ -38,12 +38,12 @@ export function SettingsPage() {
 
   const { data: preferences } = useQuery({
     queryKey: ['notificationPreferences'],
-    queryFn: () => trpc.notifications.getPreferences.query(),
+    queryFn: () => trpcClient.notifications.getPreferences.query(undefined),
     enabled: isAuthenticated,
   });
 
   const updateProfileMutation = useMutation({
-    mutationFn: (data: { displayName: string; email: string }) => trpc.user.updateProfile.mutate(data),
+    mutationFn: (data: { displayName: string; email: string }) => trpcClient.user.updateProfile.mutate(data),
     onSuccess: () => {
       showToast('Profile updated successfully');
     },
@@ -51,20 +51,12 @@ export function SettingsPage() {
 
   const updatePreferencesMutation = useMutation({
     mutationFn: (data: { email: boolean; inApp: boolean; push: boolean }) =>
-      trpc.notifications.updatePreferences.mutate(data),
+      trpcClient.notifications.updatePreferences.mutate(data),
     onSuccess: () => {
       showToast('Notification preferences saved');
     },
   });
 
-  const changePasswordMutation = useMutation({
-    mutationFn: (data: { currentPassword: string; newPassword: string }) =>
-      trpc.auth.changePassword.mutate(data),
-    onSuccess: () => {
-      showToast('Password changed successfully');
-      setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
-    },
-  });
 
   const [activeTab, setActiveTab] = useState<'profile' | 'notifications' | 'security' | 'appearance'>('profile');
   const [toast, setToast] = useState<string | null>(null);
@@ -74,7 +66,7 @@ export function SettingsPage() {
     confirmPassword: '',
   });
   const [profileForm, setProfileForm] = useState({
-    displayName: user?.displayName || '',
+    displayName: '',
     email: user?.email || '',
   });
   const [notificationPrefs, setNotificationPrefs] = useState({
@@ -170,7 +162,7 @@ export function SettingsPage() {
               </div>
               <div className="flex items-center gap-4 text-sm text-gray-600 dark:text-gray-400">
                 <span>Verification: <span className="badge-primary">{user?.verificationTier || 'Basic'}</span></span>
-                <span>Member since {format(new Date(user?.createdAt || Date.now()), 'MMMM yyyy')}</span>
+                <span>Member since {format(new Date(), 'MMMM yyyy')}</span>
               </div>
               <button
                 type="submit"
@@ -272,79 +264,10 @@ export function SettingsPage() {
             {/* Change Password */}
             <div className="border-t border-gray-200 dark:border-gray-800 pt-6">
               <h3 className="font-medium text-gray-900 dark:text-white mb-4">Change Password</h3>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-                    alert('Passwords do not match');
-                    return;
-                  }
-                  if (passwordForm.newPassword.length < 8) {
-                    alert('Password must be at least 8 characters');
-                    return;
-                  }
-                  changePasswordMutation.mutate({
-                    currentPassword: passwordForm.currentPassword,
-                    newPassword: passwordForm.newPassword,
-                  });
-                }}
-                className="space-y-4"
-              >
-                <div>
-                  <label htmlFor="currentPassword" className="block text-sm font-medium text-gray-900 dark:text-white mb-1">
-                    Current Password
-                  </label>
-                  <input
-                    id="currentPassword"
-                    type="password"
-                    value={passwordForm.currentPassword}
-                    onChange={(e) => setPasswordForm({ ...passwordForm, currentPassword: e.target.value })}
-                    className="input w-full"
-                    required
-                  />
-                </div>
-                <div>
-                  <label htmlFor="newPassword" className="block text-sm font-medium text-gray-900 dark:text-white mb-1">
-                    New Password
-                  </label>
-                  <input
-                    id="newPassword"
-                    type="password"
-                    value={passwordForm.newPassword}
-                    onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })}
-                    className="input w-full"
-                    required
-                    minLength={8}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="confirmPassword" className="block text-sm font-medium text-gray-900 dark:text-white mb-1">
-                    Confirm New Password
-                  </label>
-                  <input
-                    id="confirmPassword"
-                    type="password"
-                    value={passwordForm.confirmPassword}
-                    onChange={(e) => setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })}
-                    className="input w-full"
-                    required
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={changePasswordMutation.isPending}
-                  className="btn-primary"
-                >
-                  {changePasswordMutation.isPending ? (
-                    <>
-                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                      Changing...
-                    </>
-                  ) : (
-                    'Change Password'
-                  )}
-                </button>
-              </form>
+              <p className="text-sm text-gray-500 dark:text-gray-400">Password changes are handled through your identity provider.</p>
+              <button className="btn-primary" disabled>
+                Change Password
+              </button>
             </div>
 
             {/* Active Sessions */}

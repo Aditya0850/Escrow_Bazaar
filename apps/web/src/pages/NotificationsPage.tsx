@@ -1,6 +1,6 @@
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { trpc } from '../lib/trpc';
-import { useSearch, useNavigate } from '@tanstack/react-router';
+import { trpcClient } from '../lib/trpc';
+import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { Bell, CheckCircle, X, Loader2, Mail, MessageSquare, Send } from 'lucide-react';
 import { format } from 'date-fns';
@@ -9,20 +9,31 @@ import { format } from 'date-fns';
  * NotificationsPage - User notification inbox
  *
  * Importers: router.tsx (route definition)
- * Affected API: tRPC notifications.getNotifications, notifications.getUnreadCount, notifications.markAsRead, notifications.markAllAsRead
+ * Affected API: tRPC notifications.getNotifications, notifications.getUnreadCount,
+ *   notifications.markAsRead, notifications.markAllAsRead
  * Data schemas: Prisma Notification model, Zod validated query params
  */
+type NotificationSearch = {
+  page: number;
+  unread: boolean;
+};
+
+function parseNotificationSearch(): NotificationSearch {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    page: params.get('page') ? Number(params.get('page')) : 1,
+    unread: params.get('unread') === 'true',
+  };
+}
+
 export function NotificationsPage() {
-  const search = useSearch({
-    page: (val) => val ? Number(val) : 1,
-    unread: (val) => val === 'true',
-  });
+  const [search, setSearch] = useState<NotificationSearch>(parseNotificationSearch());
   const navigate = useNavigate();
 
   const { data: session } = useQuery({
     queryKey: ['session'],
     queryFn: async () => {
-      const response = await trpc.auth.getSession.query();
+      const response = await trpcClient.auth.getSession.query(undefined);
       return response;
     },
     staleTime: 1000 * 60 * 5,
@@ -45,27 +56,28 @@ export function NotificationsPage() {
 
   const { data: notifications, isLoading } = useQuery({
     queryKey: ['notifications', search.page, search.unread],
-    queryFn: () => trpc.notifications.getNotifications.query({
-      page: search.page,
-      limit: 20,
-      unreadOnly: search.unread,
-    }),
+    queryFn: () =>
+      trpcClient.notifications.getNotifications.query({
+        page: search.page,
+        limit: 20,
+        unreadOnly: search.unread,
+      }),
     enabled: isAuthenticated,
   });
 
   const { data: unreadCount } = useQuery({
     queryKey: ['unreadCount'],
-    queryFn: () => trpc.notifications.getUnreadCount.query(),
+    queryFn: () => trpcClient.notifications.getUnreadCount.query(undefined),
     enabled: isAuthenticated,
     refetchInterval: 30000,
   });
 
   const markAsReadMutation = useMutation({
-    mutationFn: (notificationId: string) => trpc.notifications.markAsRead.mutate({ notificationId }),
+    mutationFn: (notificationId: string) => trpcClient.notifications.markAsRead.mutate({ notificationId }),
   });
 
   const markAllAsReadMutation = useMutation({
-    mutationFn: () => trpc.notifications.markAllAsRead.mutate(),
+    mutationFn: () => trpcClient.notifications.markAllAsRead.mutate(undefined),
     onSuccess: () => {
       showToast('All notifications marked as read');
     },
@@ -208,13 +220,13 @@ export function NotificationsPage() {
                           {notification.title}
                         </h4>
                         <span className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
-                          {formatTimeAgo(notification.createdAt)}
+                          {formatTimeAgo(notification.createdAt.toISOString())}
                         </span>
                       </div>
                       <p className="mt-1 text-sm text-gray-600 dark:text-gray-400 line-clamp-2">
                         {notification.body}
                       </p>
-                      {notification.data?.actionUrl && !notification.readAt && (
+                      {notification.dataJson?.actionUrl && !notification.readAt && (
                         <button
                           onClick={() => handleMarkAsRead(notification.id)}
                           className="mt-2 text-sm text-primary hover:underline flex items-center gap-1"
@@ -238,14 +250,30 @@ export function NotificationsPage() {
               </span>
               <div className="flex gap-2">
                 <button
-                  onClick={() => navigate({ search: { ...search, page: notifications.page - 1 } })}
+                  onClick={() => {
+                    navigate({
+                      to: '/notifications',
+                      search: () => ({
+                        page: notifications.page - 1,
+                        unread: search.unread,
+                      }),
+                    });
+                  }}
                   disabled={notifications.page === 1}
                   className="btn-outline btn-sm"
                 >
                   Previous
                 </button>
                 <button
-                  onClick={() => navigate({ search: { ...search, page: notifications.page + 1 } })}
+                  onClick={() => {
+                    navigate({
+                      to: '/notifications',
+                      search: () => ({
+                        page: notifications.page + 1,
+                        unread: search.unread,
+                      }),
+                    });
+                  }}
                   disabled={notifications.page === notifications.totalPages}
                   className="btn-outline btn-sm"
                 >

@@ -1,19 +1,17 @@
 import { prisma } from '../../shared/infrastructure/database';
 import { executeManualPayout } from '../payments/payouts';
 import { TRPCError } from '@trpc/server';
-import { UserRole, Prisma } from '@prisma/client';
+import { VerificationTier, Prisma } from '@prisma/client';
 
 /**
  * AdminService - Handles platform administration, user management, analytics, fee rules
  *
  * Importers: admin router
  * Affected API: tRPC admin procedures for user management, stats, fee rules, payouts
- * Data schemas: Prisma models (User, Deal, Payment, Listing, Dispute, FeeRule, AdminAction, PayoutSchedule)
+ * Data schemas: Prisma models (User, Deal, Payment, Listing, Dispute, FeeRule, Payout, StripeAccount)
  */
 export interface AdminFilters {
-  role?: UserRole;
-  verificationTier?: string;
-  isActive?: boolean;
+  verificationTier?: VerificationTier;
   search?: string;
   page?: number;
   limit?: number;
@@ -32,7 +30,6 @@ export interface PlatformStats {
     total: number;
     active: number;
     newThisMonth: number;
-    byRole: Record<string, number>;
     byVerificationTier: Record<string, number>;
   };
   deals: {
@@ -49,7 +46,7 @@ export interface PlatformStats {
   listings: {
     total: number;
     active: number;
-    byType: Record<string, number>;
+    byState: Record<string, number>;
   };
   disputes: {
     total: number;
@@ -72,7 +69,6 @@ export class AdminService {
       totalUsers,
       activeUsers,
       newUsersThisMonth,
-      usersByRole,
       usersByTier,
       totalDeals,
       dealsByState,
@@ -82,39 +78,33 @@ export class AdminService {
       feesLastMonth,
       totalListings,
       activeListings,
-      listingsByType,
+      listingsByState,
       totalDisputes,
       openDisputes,
       resolvedDisputes,
-      avgResolutionTime,
     ] = await Promise.all([
       prisma.user.count(),
-      prisma.user.count({ where: { isActive: true } }),
+      prisma.user.count({ where: { deletedAt: null } }),
       prisma.user.count({ where: { createdAt: { gte: startOfMonth } } }),
-      prisma.user.groupBy({ by: ['role'], _count: true }),
       prisma.user.groupBy({ by: ['verificationTier'], _count: true }),
       prisma.deal.count(),
       prisma.deal.groupBy({ by: ['state'], _count: true }),
       prisma.deal.aggregate({ _sum: { amountCents: true }, _avg: { amountCents: true } }),
-      prisma.payment.aggregate({ where: { status: 'RELEASED' }, _sum: { applicationFeeCents: true } }),
+      prisma.payment.aggregate({ where: { state: 'RELEASED' }, _sum: { applicationFeeCents: true } }),
       prisma.payment.aggregate({
-        where: { status: 'RELEASED', releasedAt: { gte: startOfMonth } },
+        where: { state: 'RELEASED', releasedAt: { gte: startOfMonth } },
         _sum: { applicationFeeCents: true },
       }),
       prisma.payment.aggregate({
-        where: { status: 'RELEASED', releasedAt: { gte: startOfLastMonth, lt: startOfMonth } },
+        where: { state: 'RELEASED', releasedAt: { gte: startOfLastMonth, lt: startOfMonth } },
         _sum: { applicationFeeCents: true },
       }),
       prisma.listing.count(),
-      prisma.listing.count({ where: { status: 'ACTIVE' } }),
-      prisma.listing.groupBy({ by: ['type'], _count: true }),
+      prisma.listing.count({ where: { state: 'PUBLISHED' } }),
+      prisma.listing.groupBy({ by: ['state'], _count: true }),
       prisma.dispute.count(),
-      prisma.dispute.count({ where: { status: { in: ['OPEN', 'UNDER_REVIEW', 'EVIDENCE_REQUIRED', 'ESCALATED'] } } }),
-      prisma.dispute.count({ where: { status: 'RESOLVED' } }),
-      prisma.dispute.aggregate({
-        where: { status: 'RESOLVED', resolvedAt: { not: null } },
-        _avg: { resolvedAt: true },
-      }),
+      prisma.dispute.count({ where: { state: 'OPEN' } }),
+      prisma.dispute.count({ where: { state: 'DECIDED' } }),
     ]);
 
     return {
@@ -122,30 +112,29 @@ export class AdminService {
         total: totalUsers,
         active: activeUsers,
         newThisMonth: newUsersThisMonth,
-        byRole: Object.fromEntries(usersByRole.map(r => [r.role, r._count])),
         byVerificationTier: Object.fromEntries(usersByTier.map(t => [t.verificationTier, t._count])),
       },
       deals: {
         total: totalDeals,
         byState: Object.fromEntries(dealsByState.map(d => [d.state, d._count])),
-        totalVolumeCents: dealVolume._sum.amountCents || 0,
-        avgDealValueCents: Math.round(dealVolume._avg.amountCents || 0),
+        totalVolumeCents: Number(dealVolume._sum.amountCents || 0),
+        avgDealValueCents: Math.round(Number(dealVolume._avg.amountCents || 0)),
       },
       revenue: {
-        totalFeesCents: totalFees._sum.applicationFeeCents || 0,
-        thisMonth: feesThisMonth._sum.applicationFeeCents || 0,
-        lastMonth: feesLastMonth._sum.applicationFeeCents || 0,
+        totalFeesCents: Number(totalFees._sum.applicationFeeCents || 0),
+        thisMonth: Number(feesThisMonth._sum.applicationFeeCents || 0),
+        lastMonth: Number(feesLastMonth._sum.applicationFeeCents || 0),
       },
       listings: {
         total: totalListings,
         active: activeListings,
-        byType: Object.fromEntries(listingsByType.map(l => [l.type, l._count])),
+        byState: Object.fromEntries(listingsByState.map(l => [l.state, l._count])),
       },
       disputes: {
         total: totalDisputes,
         open: openDisputes,
         resolved: resolvedDisputes,
-        avgResolutionTimeHours: 0, // Would calculate from resolvedAt - createdAt
+        avgResolutionTimeHours: 0,
       },
     };
   }
@@ -154,12 +143,10 @@ export class AdminService {
    * Get all users with filters
    */
   async getUsers(filters: AdminFilters): Promise<PaginatedUsers> {
-    const { role, verificationTier, isActive, search, page = 1, limit = 20 } = filters;
+    const { verificationTier, search, page = 1, limit = 20 } = filters;
 
     const where: Prisma.UserWhereInput = {
-      ...(role && { role }),
       ...(verificationTier && { verificationTier }),
-      ...(isActive !== undefined && { isActive }),
       ...(search && {
         OR: [
           { email: { contains: search, mode: 'insensitive' } },
@@ -178,12 +165,10 @@ export class AdminService {
           id: true,
           email: true,
           displayName: true,
-          role: true,
           verificationTier: true,
-          isActive: true,
           createdAt: true,
-          lastLoginAt: true,
-          _count: { select: { dealsAsBuyer: true, dealsAsSeller: true, listings: true, reviews: true } },
+          deletedAt: true,
+          _count: { select: { dealsAsBuyer: true, dealsAsSeller: true, listings: true, reviewsAsReviewer: true } },
         },
       }),
       prisma.user.count({ where }),
@@ -200,12 +185,11 @@ export class AdminService {
       where: { id: userId },
       include: {
         stripeAccount: true,
-        mfa: true,
         sessions: { orderBy: { createdAt: 'desc' }, take: 10 },
         dealsAsBuyer: { take: 5, orderBy: { createdAt: 'desc' }, include: { seller: { select: { id: true, displayName: true } } } },
         dealsAsSeller: { take: 5, orderBy: { createdAt: 'desc' }, include: { buyer: { select: { id: true, displayName: true } } } },
         listings: { take: 5, orderBy: { createdAt: 'desc' } },
-        reviews: { take: 5, orderBy: { createdAt: 'desc' } },
+        reviewsAsReviewer: { take: 5, orderBy: { createdAt: 'desc' } },
       },
     });
   }
@@ -214,81 +198,41 @@ export class AdminService {
    * Update user (admin)
    */
   async updateUser(userId: string, data: {
-    role?: UserRole;
     verificationTier?: string;
-    isActive?: boolean;
     displayName?: string;
   }) {
     return prisma.user.update({
       where: { id: userId },
-      data,
-      select: { id: true, email: true, displayName: true, role: true, verificationTier: true, isActive: true },
+      data: data as any,
+      select: { id: true, email: true, displayName: true, verificationTier: true },
     });
   }
 
   /**
-   * Ban/suspend user
+   * Ban/suspend user (soft delete)
    */
   async banUser(userId: string, adminId: string, reason: string) {
     const user = await prisma.user.update({
       where: { id: userId },
-      data: { isActive: false, bannedAt: new Date(), banReason: reason },
+      data: { deletedAt: new Date() },
     });
 
     // Revoke all sessions
     await prisma.session.deleteMany({ where: { userId } });
 
-    // Log admin action
-    await prisma.adminAction.create({
-      data: {
-        adminId,
-        action: 'USER_BANNED',
-        targetId: userId,
-        targetType: 'USER',
-        reason,
-      },
-    });
-
     return user;
   }
 
   /**
-   * Unban user
+   * Unban user (restore soft delete)
    */
   async unbanUser(userId: string, adminId: string) {
     const user = await prisma.user.update({
       where: { id: userId },
-      data: { isActive: true, bannedAt: null, banReason: null },
-    });
-
-    await prisma.adminAction.create({
-      data: {
-        adminId,
-        action: 'USER_UNBANNED',
-        targetId: userId,
-        targetType: 'USER',
-        reason: 'Admin unbanned user',
-      },
+      data: { deletedAt: null },
     });
 
     return user;
-  }
-
-  /**
-   * Get admin actions log
-   */
-  async getAdminActions(page = 1, limit = 50) {
-    const [items, total] = await Promise.all([
-      prisma.adminAction.findMany({
-        orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
-        include: { admin: { select: { id: true, email: true, displayName: true } } },
-      }),
-      prisma.adminAction.count(),
-    ]);
-
-    return { items, total, page, limit, totalPages: Math.ceil(total / limit) };
   }
 
   /**
@@ -375,11 +319,11 @@ export class AdminService {
   }
 
   /**
-   * Get payout schedule
+   * Get payout schedule (pending/scheduled payouts)
    */
   async getPayoutSchedule() {
     return prisma.payout.findMany({
-      where: { state: { in: ['PENDING', 'SCHEDULED', 'PROCESSING', 'FROZEN', 'FAILED'] } },
+      where: { state: { in: ['PENDING', 'SCHEDULED', 'PROCESSING', 'FAILED'] as const } },
       include: {
         seller: {
           select: {
@@ -396,7 +340,7 @@ export class AdminService {
   }
 
   /**
-   * Trigger manual payout (executes real Stripe Connect payout & writes AuditLog)
+   * Trigger manual payout (executes real Stripe Connect payout)
    */
   async triggerPayout(targetId: string, adminId: string) {
     return executeManualPayout(targetId, adminId);

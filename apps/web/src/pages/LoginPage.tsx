@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useMutation } from '@tanstack/react-query';
-import { trpc } from '../lib/trpc';
+import { trpcClient } from '../lib/trpc';
 import { useState } from 'react';
 import { Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react';
 
@@ -15,7 +15,7 @@ export function LoginPage() {
 
   const loginMutation = useMutation({
     mutationFn: (input: { email: string; password: string; mfaCode?: string }) =>
-      trpc.auth.login.mutate(input),
+      trpcClient.auth.login.mutate(input),
     onSuccess: (data) => {
       if (data.session && data.user.mfaEnabled && !mfaCode) {
         setShowMFA(true);
@@ -104,7 +104,7 @@ export function LoginPage() {
 
           <div className="text-center text-sm text-gray-600 dark:text-gray-400">
             <p>Don't have an account? <Link to="/register" className="text-primary hover:underline font-medium">Sign up</Link></p>
-            <p className="mt-2"><Link to="/forgot-password" className="text-primary hover:underline font-medium">Forgot password?</Link></p>
+            <p className="mt-2"><a href="/forgot-password" className="text-primary hover:underline font-medium">Forgot password?</a></p>
           </div>
         </form>
       </div>

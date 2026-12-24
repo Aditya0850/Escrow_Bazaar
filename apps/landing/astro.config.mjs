@@ -9,14 +9,17 @@ const base = process.env.GITHUB_PAGES_BASE || "/";
 export default defineConfig({
   output: "static",
   base,
-  trailingSlash: "always",
+  trailingSlash: "ignore",
   integrations: [react()],
   vite: {
-    base,
     plugins: [tailwindcss()],
-    build: {
-      assetsDir: `_astro`,
-      outDir: `dist${base}`,
+    server: {
+      proxy: {
+        "/api": {
+          target: "http://localhost:3000",
+          changeOrigin: true,
+        },
+      },
     },
   },
 });

@@ -7,7 +7,8 @@
     "paths": {
       "@escrow-pigeon/shared/*": ["../../packages/shared/src/*"],
       "@escrow-pigeon/ui/*": ["../../packages/ui/src/*"],
-      "@escrow-pigeon/config/*": ["../../packages/config/*"]
+      "@escrow-pigeon/config/*": ["../../packages/config/*"],
+      "@escrow-pigeon/api": ["../../apps/api"]
     },
     "jsx": "react-jsx",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],

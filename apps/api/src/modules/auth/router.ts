@@ -59,19 +59,14 @@ export const authRouter = router({
 
   login: publicProcedure
     .input(loginSchema)
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ input }) => {
       const { user, session } = await AuthService.login(input.email, input.password, input.mfaCode);
-
-      const sessionCookie = lucia.createSessionCookie(session.id);
-      ctx.headers.append('Set-Cookie', sessionCookie.serialize());
 
       return { user, session };
     }),
 
   logout: protectedProcedure
     .mutation(async ({ ctx }) => {
-      const sessionCookie = lucia.createBlankSessionCookie();
-      ctx.headers.append('Set-Cookie', sessionCookie.serialize());
       await AuthService.logout(ctx.session.id);
       return { success: true };
     }),

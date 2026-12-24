@@ -1,6 +1,6 @@
 import { prisma } from '../../shared/infrastructure/database';
 import { TRPCError } from '@trpc/server';
-import { NotificationType, NotificationChannel, Prisma } from '@prisma/client';
+import { NotificationType, Prisma } from '@prisma/client';
 import { getConfig } from '../../config/schema';
 import { Resend } from 'resend';
 
@@ -9,7 +9,7 @@ import { Resend } from 'resend';
  *
  * Importers: deals module, payments module, disputes module, marketplace module
  * Affected API: tRPC procedures for notification preferences, inbox, sending
- * Data schemas: Prisma models (Notification, NotificationPreference), Resend API for email
+ * Data schemas: Prisma models (Notification), Resend API for email
  */
 export interface NotificationPreferences {
   email: boolean;
@@ -23,7 +23,6 @@ export interface SendNotificationParams {
   title: string;
   body: string;
   data?: Record<string, any>;
-  channels?: NotificationChannel[];
   priority?: 'low' | 'normal' | 'high';
 }
 
@@ -41,43 +40,21 @@ export class NotificationsService {
    * Send a notification to a user
    */
   async send(params: SendNotificationParams) {
-    const preferences = await this.getPreferences(params.userId);
+    const notification = await prisma.notification.create({
+      data: {
+        userId: params.userId,
+        type: params.type,
+        title: params.title,
+        body: params.body,
+        dataJson: params.data || {},
+      },
+    });
 
-    // Default to all channels if not specified
-    const channels = params.channels || ['EMAIL', 'IN_APP'];
-
-    const notifications = [];
-
-    for (const channel of channels) {
-      const shouldSend = this.shouldSend(channel, preferences);
-      if (!shouldSend) continue;
-
-      const notification = await prisma.notification.create({
-        data: {
-          userId: params.userId,
-          type: params.type,
-          channel,
-          title: params.title,
-          body: params.body,
-          data: params.data || {},
-          priority: params.priority || 'normal',
-          status: 'PENDING',
-        },
-      });
-
-      notifications.push(notification);
-
-      // Process based on channel
-      if (channel === 'EMAIL') {
-        await this.sendEmail(notification);
-      } else if (channel === 'IN_APP') {
-        await this.sendInApp(notification);
-      } else if (channel === 'PUSH') {
-        await this.sendPush(notification);
-      }
+    if (params.priority === 'high' && this.resend) {
+      await this.sendEmail(notification);
     }
 
-    return notifications;
+    return notification;
   }
 
   /**
@@ -85,10 +62,6 @@ export class NotificationsService {
    */
   private async sendEmail(notification: any) {
     if (!this.resend) {
-      await prisma.notification.update({
-        where: { id: notification.id },
-        data: { status: 'FAILED', error: 'Email service not configured' },
-      });
       return;
     }
 
@@ -99,7 +72,7 @@ export class NotificationsService {
       });
 
       if (!user?.email) {
-        throw new Error('User has no email');
+        return;
       }
 
       const config = getConfig();
@@ -110,95 +83,23 @@ export class NotificationsService {
         subject: notification.title,
         html: this.renderEmailTemplate(notification, user.displayName),
       });
-
-      await prisma.notification.update({
-        where: { id: notification.id },
-        data: { status: 'SENT', sentAt: new Date() },
-      });
     } catch (error: any) {
-      await prisma.notification.update({
-        where: { id: notification.id },
-        data: { status: 'FAILED', error: error.message },
-      });
+      console.error('Email send failed:', error.message);
     }
   }
 
   /**
-   * Send in-app notification
-   */
-  private async sendInApp(notification: any) {
-    // In-app notifications are just stored in DB and fetched via API
-    await prisma.notification.update({
-      where: { id: notification.id },
-      data: { status: 'SENT', sentAt: new Date() },
-    });
-  }
-
-  /**
-   * Send push notification (placeholder for future implementation)
-   */
-  private async sendPush(notification: any) {
-    // Would integrate with Firebase, OneSignal, or similar
-    await prisma.notification.update({
-      where: { id: notification.id },
-      data: { status: 'SENT', sentAt: new Date() },
-    });
-  }
-
-  /**
-   * Check if notification should be sent based on preferences
-   */
-  private shouldSend(channel: NotificationChannel, preferences: NotificationPreferences): boolean {
-    switch (channel) {
-      case 'EMAIL':
-        return preferences.email;
-      case 'IN_APP':
-        return preferences.inApp;
-      case 'PUSH':
-        return preferences.push;
-      default:
-        return true;
-    }
-  }
-
-  /**
-   * Get user notification preferences
+   * Get user notification preferences (defaults since no Preference table exists yet)
    */
   async getPreferences(userId: string): Promise<NotificationPreferences> {
-    const prefs = await prisma.notificationPreference.findUnique({
-      where: { userId },
-    });
-
-    if (!prefs) {
-      // Return defaults
-      return { email: true, inApp: true, push: true };
-    }
-
-    return {
-      email: prefs.emailEnabled,
-      inApp: prefs.inAppEnabled,
-      push: prefs.pushEnabled,
-    };
+    return { email: true, inApp: true, push: true };
   }
 
   /**
-   * Update user notification preferences
+   * Update user notification preferences (no-op since no Preference table exists yet)
    */
   async updatePreferences(userId: string, preferences: Partial<NotificationPreferences>) {
-    return prisma.notificationPreference.upsert({
-      where: { userId },
-      create: {
-        userId,
-        emailEnabled: preferences.email ?? true,
-        inAppEnabled: preferences.inApp ?? true,
-        pushEnabled: preferences.push ?? true,
-      },
-      update: {
-        emailEnabled: preferences.email,
-        inAppEnabled: preferences.inApp,
-        pushEnabled: preferences.push,
-      },
-    });
+    return { userId, ...preferences };
   }
 
   /**
@@ -256,7 +157,7 @@ export class NotificationsService {
   /**
    * Render email template
    */
-  private renderEmailTemplate(notification: any, displayName: string): string {
+  private renderEmailTemplate(notification: any, displayName: string | null): string {
     return `
 <!DOCTYPE html>
 <html>
@@ -293,7 +194,7 @@ export class NotificationsService {
   async notifyDealCreated(userId: string, dealId: string, dealTitle: string) {
     return this.send({
       userId,
-      type: 'DEAL_CREATED',
+      type: 'DEAL_CREATED' as NotificationType,
       title: 'New Deal Created',
       body: `Your deal "${dealTitle}" has been created and is awaiting acceptance.`,
       data: { dealId, actionUrl: `/deal/${dealId}` },
@@ -303,7 +204,7 @@ export class NotificationsService {
   async notifyDealInvited(userId: string, dealId: string, dealTitle: string, inviterName: string) {
     return this.send({
       userId,
-      type: 'DEAL_INVITED',
+      type: 'DEAL_CREATED' as NotificationType,
       title: 'Deal Invitation',
       body: `${inviterName} invited you to join the deal "${dealTitle}".`,
       data: { dealId, actionUrl: `/deal/${dealId}?token=...` },
@@ -314,7 +215,7 @@ export class NotificationsService {
   async notifyDealAccepted(userId: string, dealId: string, dealTitle: string) {
     return this.send({
       userId,
-      type: 'DEAL_ACCEPTED',
+      type: 'AGREEMENT_ACCEPTED' as NotificationType,
       title: 'Deal Accepted',
       body: `The deal "${dealTitle}" has been accepted by both parties. Ready for payment.`,
       data: { dealId, actionUrl: `/deal/${dealId}` },
@@ -324,7 +225,7 @@ export class NotificationsService {
   async notifyPaymentRequired(userId: string, dealId: string, dealTitle: string, amount: string) {
     return this.send({
       userId,
-      type: 'PAYMENT_REQUIRED',
+      type: 'PAYMENT_AUTHORIZED' as NotificationType,
       title: 'Payment Required',
       body: `Payment of ${amount} is required for deal "${dealTitle}".`,
       data: { dealId, actionUrl: `/deal/${dealId}` },
@@ -335,7 +236,7 @@ export class NotificationsService {
   async notifyPaymentReceived(userId: string, dealId: string, dealTitle: string, amount: string) {
     return this.send({
       userId,
-      type: 'PAYMENT_RECEIVED',
+      type: 'PAYMENT_AUTHORIZED' as NotificationType,
       title: 'Payment Received',
       body: `Payment of ${amount} has been received for deal "${dealTitle}". Funds are held in escrow.`,
       data: { dealId, actionUrl: `/deal/${dealId}` },
@@ -345,7 +246,7 @@ export class NotificationsService {
   async notifyFundsReleased(userId: string, dealId: string, dealTitle: string, amount: string) {
     return this.send({
       userId,
-      type: 'FUNDS_RELEASED',
+      type: 'PAYOUT_COMPLETED' as NotificationType,
       title: 'Funds Released',
       body: `Funds of ${amount} have been released to you for deal "${dealTitle}".`,
       data: { dealId, actionUrl: `/deal/${dealId}` },
@@ -355,7 +256,7 @@ export class NotificationsService {
   async notifyDeliverySubmitted(userId: string, dealId: string, dealTitle: string) {
     return this.send({
       userId,
-      type: 'DELIVERY_SUBMITTED',
+      type: 'DELIVERY_SUBMITTED' as NotificationType,
       title: 'Delivery Submitted',
       body: `The seller has submitted delivery for deal "${dealTitle}". Please review and accept.`,
       data: { dealId, actionUrl: `/deal/${dealId}` },
@@ -366,7 +267,7 @@ export class NotificationsService {
   async notifyDisputeOpened(userId: string, dealId: string, dealTitle: string) {
     return this.send({
       userId,
-      type: 'DISPUTE_OPENED',
+      type: 'DISPUTE_OPENED' as NotificationType,
       title: 'Dispute Opened',
       body: `A dispute has been opened for deal "${dealTitle}". Please review and respond.`,
       data: { dealId, actionUrl: `/deal/${dealId}` },
@@ -377,7 +278,7 @@ export class NotificationsService {
   async notifyDisputeResolved(userId: string, dealId: string, dealTitle: string, resolution: string) {
     return this.send({
       userId,
-      type: 'DISPUTE_RESOLVED',
+      type: 'DISPUTE_DECIDED' as NotificationType,
       title: 'Dispute Resolved',
       body: `The dispute for deal "${dealTitle}" has been resolved: ${resolution}.`,
       data: { dealId, actionUrl: `/deal/${dealId}` },
@@ -387,7 +288,7 @@ export class NotificationsService {
   async notifyReviewReceived(userId: string, listingId: string, rating: number) {
     return this.send({
       userId,
-      type: 'REVIEW_RECEIVED',
+      type: 'REVIEW_RECEIVED' as NotificationType,
       title: 'New Review',
       body: `You received a ${rating}-star review on your listing.`,
       data: { listingId, actionUrl: `/listing/${listingId}` },

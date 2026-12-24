@@ -6,7 +6,7 @@
  * and admin manual payout triggers.
  */
 
-import { PaymentState, PayoutState, Prisma } from '../../generated/prisma';
+import type { Prisma } from '@prisma/client';
 import { getConfig } from '../../config/schema';
 import { prisma } from '../../shared/infrastructure/database';
 import { toStripeAmount } from '@escrow-pigeon/shared';
@@ -100,7 +100,7 @@ export async function executeSinglePayout(
     return { status: 'failed', reason: 'Payout not found' };
   }
 
-  if (payout.state === 'FROZEN' || payout.payment.state === PaymentState.DISPUTED) {
+  if (payout.state === 'FROZEN' || payout.payment.state === 'DISPUTED') {
     return { status: 'skipped', reason: 'Payout is frozen due to active dispute/chargeback' };
   }
 
@@ -262,7 +262,7 @@ export async function executeManualPayout(targetId: string, adminId: string) {
     payout = await prisma.payout.findFirst({
       where: {
         sellerId: account.userId,
-        state: { in: [PayoutState.SCHEDULED, PayoutState.PENDING, PayoutState.FAILED] },
+        state: { in: ['SCHEDULED', 'PENDING', 'FAILED'] },
       },
       orderBy: { scheduledFor: 'asc' },
     });

@@ -1,0 +1,11 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import BuyerLoginPage from "../../components/buyer/BuyerLoginPage";
+
+const title = "Client Login — Escrow Pigeon";
+const description = "Sign in or create a Client account with Gmail OTP and Trusted Device protection.";
+---
+
+<Layout title={title} description={description}>
+  <BuyerLoginPage client:only="react" />
+</Layout>

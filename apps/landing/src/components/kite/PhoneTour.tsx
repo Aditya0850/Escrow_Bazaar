@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { AnimatePresence, motion, useMotionValueEvent, useScroll, useTransform } from "motion/react";
-import { PHONE_STEPS, type PhoneScreenId } from "./data";
+import { PHONE_STEPS, withBase, type PhoneScreenId } from "./data";
 import { Reveal, SectionKicker } from "./ui";
 
 const enter = { initial: { opacity: 0, y: "18%", scale: 0.96 }, animate: { opacity: 1, y: "0%", scale: 1 }, exit: { opacity: 0, y: "-10%", scale: 0.94 } };
@@ -160,7 +160,8 @@ function CardScreen() {
       <StatusBar dark />
       <p className="px-[7cqw] pt-[6cqw] text-[6cqw] font-black">Marketplace</p>
       <motion.div
-        className="relative mx-[7cqw] mt-[5cqw] aspect-[1.586] overflow-hidden rounded-[5cqw] bg-[url(/images/kite/card.webp)] bg-[length:300%_auto] bg-[position:55%_40%] text-(--ink)"
+        className="relative mx-[7cqw] mt-[5cqw] aspect-[1.586] overflow-hidden rounded-[5cqw] bg-[length:300%_auto] bg-[position:55%_40%] text-(--ink)"
+        style={{ backgroundImage: `url(${withBase("/images/kite/card.webp")})` }}
         initial={{ rotateY: 90 }}
         animate={{ rotateY: 0, filter: frozen ? "grayscale(1) brightness(0.9)" : "grayscale(0) brightness(1)" }}
         transition={{ type: "spring", stiffness: 160, damping: 16, delay: 0.15 }}
@@ -213,7 +214,7 @@ function Phone({ active }: { active: PhoneScreenId }) {
   const Screen = SCREENS[active];
   return (
     <div className="kt-sticker relative mx-auto aspect-[1122/1402] w-full overflow-hidden rounded-[40px] bg-(--tang)">
-      <img src="/images/kite/hand.webp" alt="A hand holding a phone running Escrow Pigeon" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+      <img src={withBase("/images/kite/hand.webp")} alt="A hand holding a phone running Escrow Pigeon" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
       {/* Screen area of the photo, measured in % of the image. */}
       <div className="kt-screen absolute top-[8.9%] left-[34.2%] h-[66.4%] w-[39.9%]">
         <div className="relative h-full w-full overflow-hidden rounded-[13cqw] bg-(--paper) text-(--ink)">

@@ -3,7 +3,7 @@
  * Session-based auth with Argon2 password hashing and MFA support
  */
 
-import { Lucia } from 'lucia';
+import { Lucia, DatabaseSession, DatabaseUser, TimeSpan } from 'lucia';
 import { argon2id, hash, verify } from 'argon2';
 import { prisma } from '../../shared/infrastructure/database';
 import { redis } from '../../shared/infrastructure/cache';
@@ -11,6 +11,25 @@ import { getConfig } from '../../config/schema';
 import { UserId, Email } from '@escrow-pigeon/shared';
 import { AppError, UnauthorizedError, ValidationError } from '@escrow-pigeon/shared';
 import * as otp from 'otplib';
+
+// ============================================================================
+// Lucia type augmentation
+// ============================================================================
+
+interface LuciaUserAttributes {
+  email: string;
+  emailVerified: boolean;
+  verificationTier: string;
+  mfaEnabled: boolean;
+}
+
+declare module 'lucia' {
+  interface Register {
+    Lucia: Lucia<SessionData, LuciaUserAttributes>;
+    DatabaseUserAttributes: LuciaUserAttributes;
+    DatabaseSessionAttributes: SessionData;
+  }
+}
 
 // ============================================================================
 // Types
@@ -135,39 +154,64 @@ function createLucia() {
   const config = getConfig();
 
   const adapter = {
-    async createSession(sessionId: string, userId: string, attributes: SessionData) {
-      await prisma.session.create({
-        data: {
-          id: sessionId,
-          userId,
-          expiresAt: attributes.expiresAt,
-        },
-      });
-      return { id: sessionId, userId, ...attributes };
-    },
-
-    async getSessionAndUser(sessionId: string) {
+    async getSessionAndUser(sessionId: string): Promise<[DatabaseSession | null, DatabaseUser | null]> {
       const session = await prisma.session.findUnique({
         where: { id: sessionId },
         include: { user: true },
       });
 
-      if (!session) return { session: null, user: null };
+      if (!session) return [null, null];
       if (session.expiresAt < new Date()) {
         await prisma.session.delete({ where: { id: sessionId } });
-        return { session: null, user: null };
+        return [null, null];
       }
 
-      return {
-        session: { id: session.id, userId: session.userId, expiresAt: session.expiresAt },
-        user: {
-          id: session.user.id,
+      const dbSession: DatabaseSession = {
+        id: session.id,
+        userId: session.userId,
+        expiresAt: session.expiresAt,
+        attributes: { userId: session.userId, createdAt: session.createdAt, expiresAt: session.expiresAt },
+      };
+      const dbUser: DatabaseUser = {
+        id: session.user.id,
+        attributes: {
           email: session.user.email,
           emailVerified: session.user.emailVerified,
           verificationTier: session.user.verificationTier,
           mfaEnabled: session.user.mfaEnabled,
         },
       };
+      return [dbSession, dbUser];
+    },
+
+    async getUserSessions(userId: string) {
+      const sessions = await prisma.session.findMany({
+        where: { userId },
+        select: { id: true, userId: true, expiresAt: true, createdAt: true },
+      });
+      return sessions.map((s) => ({
+        id: s.id,
+        userId: s.userId,
+        expiresAt: s.expiresAt,
+        attributes: { userId: s.userId, createdAt: s.createdAt, expiresAt: s.expiresAt },
+      }));
+    },
+
+    async setSession(session: { id: string; userId: string; expiresAt: Date; attributes: SessionData }) {
+      await prisma.session.create({
+        data: {
+          id: session.id,
+          userId: session.userId,
+          expiresAt: session.expiresAt,
+        },
+      });
+    },
+
+    async updateSessionExpiration(sessionId: string, expiresAt: Date) {
+      await prisma.session.update({
+        where: { id: sessionId },
+        data: { expiresAt },
+      });
     },
 
     async deleteSession(sessionId: string) {
@@ -177,22 +221,27 @@ function createLucia() {
     async deleteUserSessions(userId: string) {
       await prisma.session.deleteMany({ where: { userId } });
     },
+
+    async deleteExpiredSessions() {
+      await prisma.session.deleteMany({
+        where: { expiresAt: { lt: new Date() } },
+      });
+    },
   };
 
-  return new Lucia(adapter, {
+  return new Lucia<SessionData, LuciaUserAttributes>(adapter, {
     sessionCookie: {
       name: config.auth.cookieName,
       attributes: {
         secure: config.auth.cookieSecure,
         sameSite: 'lax',
         domain: config.auth.cookieDomain,
-        httpOnly: true,
-        maxAge: 60 * 60 * 24 * config.auth.sessionTtlDays,
         path: '/',
       },
     },
-    sessionExpiresIn: { days: config.auth.sessionTtlDays },
+    sessionExpiresIn: new TimeSpan(config.auth.sessionTtlDays, 'd'),
     getSessionAttributes: (attributes) => attributes,
+    getUserAttributes: (attributes) => attributes,
   });
 }
 
@@ -216,7 +265,7 @@ export class AuthService {
 
     const passwordHash = await hashPassword(password);
 
-    const userId = new UserId().getValue();
+    const userId = UserId.create().getValue();
     const user = await prisma.user.create({
       data: {
         id: userId,
@@ -256,7 +305,7 @@ export class AuthService {
 
     if (user.mfaEnabled) {
       if (!mfaCode) {
-        throw new AppError('MFA_REQUIRED', 'MFA code required', 401);
+        throw new UnauthorizedError('MFA code required', { mfaRequired: true });
       }
       if (!user.mfaSecret || !verifyMFAToken(user.mfaSecret, mfaCode)) {
         throw new UnauthorizedError('Invalid MFA code');

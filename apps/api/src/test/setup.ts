@@ -16,7 +16,7 @@ beforeAll(() => {
   crypto.randomUUID = vi.fn(() => {
     uuidCounter++;
     return `test-uuid-${uuidCounter.toString().padStart(36 - 'test-uuid-'.length, '0')}`;
-  });
+  }) as any;
 });
 
 afterAll(() => {

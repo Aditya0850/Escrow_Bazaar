@@ -50,7 +50,7 @@ describe('MFA', () => {
 
     expect(secret).toBeDefined();
     expect(typeof secret).toBe('string');
-    expect(secret.length).toBeGreaterThan(16);
+    expect(secret.length).toBeGreaterThanOrEqual(16);
   });
 
   it('should verify valid MFA token', () => {

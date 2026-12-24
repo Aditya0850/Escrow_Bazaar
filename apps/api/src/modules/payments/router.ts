@@ -10,7 +10,7 @@
 
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
-import { PaymentState, Prisma } from '../../generated/prisma';
+import type { Prisma } from '@prisma/client';
 import { Currency, getSupportedCurrencies } from '@escrow-pigeon/shared';
 import { router, publicProcedure, protectedProcedure, adminProcedure } from '../../shared/api/middleware';
 import { paymentService } from './index';
@@ -365,7 +365,21 @@ export const paymentsRouter = router({
       z.object({
         limit: z.number().int().min(1).max(100).default(20),
         cursor: z.string().uuid().optional(),
-        state: z.nativeEnum(PaymentState).optional(),
+        state: z
+          .enum([
+            'CREATED',
+            'AUTHORIZED',
+            'CAPTURED',
+            'HELD',
+            'RELEASED',
+            'SETTLED',
+            'FAILED',
+            'VOIDED',
+            'PARTIALLY_REFUNDED',
+            'REFUNDED',
+            'DISPUTED',
+          ])
+          .optional(),
         dealId: z.string().uuid().optional(),
       })
     )
