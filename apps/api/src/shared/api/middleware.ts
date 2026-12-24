@@ -6,7 +6,7 @@
 import { initTRPC, TRPCError } from '@trpc/server';
 import superjson from 'superjson';
 import { ZodError } from 'zod';
-import { Context, requireAuth, requireSession } from './context';
+import { TRPCContext, requireAuth, requireSession } from './context';
 import { getConfig } from '../../config/schema';
 import { prisma } from '../../shared/infrastructure/database';
 
@@ -14,7 +14,7 @@ import { prisma } from '../../shared/infrastructure/database';
 // tRPC Initialization
 // ============================================================================
 
-const t = initTRPC.context<Context>().create({
+const t = initTRPC.context<TRPCContext>().create({
   transformer: superjson,
   errorFormatter: ({ shape, error }) => ({
     ...shape,

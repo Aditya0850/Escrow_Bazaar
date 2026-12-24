@@ -120,12 +120,17 @@ export const adminRouter = router({
       z.object({
         name: z.string().min(1).max(100),
         type: z.enum(['PERCENTAGE', 'FIXED']),
-        value: z.number().positive(),
-        currency: z.string().length(3).default('USD'),
-        minAmountCents: z.number().min(0).optional(),
-        maxAmountCents: z.number().min(0).optional(),
+        percentageBps: z.number().int().min(0).max(5000).optional(),
+        fixedCents: z.number().int().min(0).optional(),
+        currency: z.string().length(3).optional(),
+        minFeeCents: z.number().int().min(0).optional(),
+        maxFeeCents: z.number().int().min(0).optional(),
+        minAmountCents: z.number().int().min(0).optional(),
+        maxAmountCents: z.number().int().min(0).optional(),
         appliesTo: z.array(z.string()).default([]),
-        priority: z.number().default(0),
+        priority: z.number().int().default(0),
+        effectiveFrom: z.date().optional(),
+        effectiveTo: z.date().optional(),
       })
     )
     .mutation(async ({ input }) => {
@@ -138,16 +143,21 @@ export const adminRouter = router({
   updateFeeRule: adminProcedure
     .input(
       z.object({
-        id: z.string().cuid(),
+        id: z.string().uuid(),
         name: z.string().min(1).max(100).optional(),
         type: z.enum(['PERCENTAGE', 'FIXED']).optional(),
-        value: z.number().positive().optional(),
-        currency: z.string().length(3).optional(),
-        minAmountCents: z.number().min(0).optional(),
-        maxAmountCents: z.number().min(0).optional(),
+        percentageBps: z.number().int().min(0).max(5000).nullable().optional(),
+        fixedCents: z.number().int().min(0).nullable().optional(),
+        currency: z.string().length(3).nullable().optional(),
+        minFeeCents: z.number().int().min(0).nullable().optional(),
+        maxFeeCents: z.number().int().min(0).nullable().optional(),
+        minAmountCents: z.number().int().min(0).nullable().optional(),
+        maxAmountCents: z.number().int().min(0).nullable().optional(),
         appliesTo: z.array(z.string()).optional(),
-        priority: z.number().optional(),
+        priority: z.number().int().optional(),
         isActive: z.boolean().optional(),
+        effectiveFrom: z.date().optional(),
+        effectiveTo: z.date().nullable().optional(),
       })
     )
     .mutation(async ({ input }) => {
@@ -159,7 +169,7 @@ export const adminRouter = router({
    * Delete fee rule
    */
   deleteFeeRule: adminProcedure
-    .input(z.object({ id: z.string().cuid() }))
+    .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input }) => {
       return adminService.deleteFeeRule(input.id);
     }),
@@ -172,11 +182,11 @@ export const adminRouter = router({
   }),
 
   /**
-   * Trigger manual payout
+   * Trigger manual payout (accepts Payout UUID, StripeAccount UUID, or Stripe acct_xxx ID)
    */
   triggerPayout: adminProcedure
-    .input(z.object({ stripeAccountId: z.string().cuid() }))
+    .input(z.object({ stripeAccountId: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
-      return adminService.triggerPayout(input.stripeAccountId, ctx.session.user.id);
+      return adminService.triggerPayout(input.stripeAccountId, ctx.user.id);
     }),
 });

@@ -81,7 +81,9 @@ enum PaymentState {
   SETTLED
   FAILED
   VOIDED
+  PARTIALLY_REFUNDED
   REFUNDED
+  DISPUTED
 }
 
 enum PayoutState {
@@ -91,6 +93,31 @@ enum PayoutState {
   COMPLETED
   FAILED
   CANCELLED
+  FROZEN
+}
+
+enum StripeAccountType {
+  EXPRESS
+  STANDARD
+}
+
+enum StripeAccountStatus {
+  PENDING
+  RESTRICTED
+  ACTIVE
+  REJECTED
+}
+
+enum FeeRuleType {
+  PERCENTAGE
+  FIXED
+}
+
+enum WebhookEventStatus {
+  PROCESSING
+  PROCESSED
+  FAILED
+  DEAD_LETTER
 }
 
 enum LedgerEntryType {
@@ -105,6 +132,7 @@ enum DisputeReason {
   NOT_DELIVERED
   NOT_AS_DESCRIBED
   INCOMPLETE
+  CHARGEBACK
   OTHER
 }
 
@@ -136,10 +164,15 @@ enum ListingState {
 enum NotificationType {
   DEAL_CREATED
   AGREEMENT_ACCEPTED
+  PAYMENT_REQUIRED
   PAYMENT_AUTHORIZED
+  PAYMENT_FAILED
   DELIVERY_SUBMITTED
+  FUNDS_RELEASED
+  REFUND_COMPLETED
   DISPUTE_OPENED
   DISPUTE_DECIDED
+  CHARGEBACK_OPENED
   PAYOUT_COMPLETED
   REVIEW_RECEIVED
   VERIFICATION_UPDATE
@@ -181,6 +214,7 @@ model User {
   notifications        Notification[]
   sessions             Session[]
   verificationRequests VerificationRequest[]
+  stripeAccount        StripeAccount?
 
   @@index([email])
   @@index([verificationTier])
@@ -326,12 +360,18 @@ model Payment {
   providerPaymentId     String
   providerCustomerId    String?
   amountCents           BigInt          @db.BigInt
+  applicationFeeCents   BigInt          @default(0) @db.BigInt
+  refundedAmountCents   BigInt          @default(0) @db.BigInt
   currency              String          @db.Char(3)
   state                 PaymentState    @default(CREATED)
+  stripeAccountId       String?
+  stripeChargeId        String?
+  stripeTransferId      String?
   idempotencyKey        String          @unique
   metadataJson          Json            @default("{}")
   authorizedAt          DateTime?
   capturedAt            DateTime?
+  releasedAt            DateTime?
   failedAt              DateTime?
   failureReason         String?
   refundedAt            DateTime?
@@ -343,8 +383,73 @@ model Payment {
 
   @@index([dealId])
   @@index([provider, providerPaymentId])
+  @@index([stripeChargeId])
   @@index([idempotencyKey])
   @@map("payments")
+}
+
+model StripeAccount {
+  id               String              @id @default(uuid())
+  userId           String              @unique
+  user             User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stripeAccountId  String              @unique
+  accountType      StripeAccountType   @default(EXPRESS)
+  status           StripeAccountStatus @default(PENDING)
+  country          String              @default("US") @db.Char(2)
+  defaultCurrency  String              @default("USD") @db.Char(3)
+  capabilities     Json                @default("{}")
+  requirements     Json                @default("{}")
+  chargesEnabled   Boolean             @default(false)
+  payoutsEnabled   Boolean             @default(false)
+  detailsSubmitted Boolean             @default(false)
+  disabledReason   String?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@index([status])
+  @@map("stripe_accounts")
+}
+
+model FeeRule {
+  id             String      @id @default(uuid())
+  name           String
+  type           FeeRuleType @default(PERCENTAGE)
+  percentageBps  Int?
+  fixedCents     BigInt?     @db.BigInt
+  currency       String?     @db.Char(3)
+  minFeeCents    BigInt?     @db.BigInt
+  maxFeeCents    BigInt?     @db.BigInt
+  minAmountCents BigInt?     @db.BigInt
+  maxAmountCents BigInt?     @db.BigInt
+  appliesTo      String[]    @default([])
+  priority       Int         @default(0)
+  isActive       Boolean     @default(true)
+  effectiveFrom  DateTime    @default(now())
+  effectiveTo    DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@index([isActive, priority])
+  @@index([currency])
+  @@map("fee_rules")
+}
+
+model WebhookEvent {
+  id          String             @id @default(uuid())
+  provider    PaymentProvider    @default(STRIPE)
+  eventId     String             @unique
+  eventType   String
+  payload     Json
+  status      WebhookEventStatus @default(PROCESSING)
+  attempts    Int                @default(0)
+  lastError   String?
+  processedAt DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([status, createdAt])
+  @@index([eventType])
+  @@map("webhook_events")
 }
 
 model Payout {
@@ -426,6 +531,9 @@ model Dispute {
   appealDecision       DisputeDecision?
   appealRationale      String?
   appealDecidedAt      DateTime?
+  providerDisputeId    String?         @unique
+  chargebackStatus     String?
+  chargebackDueBy      DateTime?
   createdAt            DateTime        @default(now())
   updatedAt            DateTime        @updatedAt
 

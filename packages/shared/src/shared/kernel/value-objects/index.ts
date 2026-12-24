@@ -121,21 +121,113 @@ export class Email extends ValueObject<string> {
   }
 }
 
+export interface CurrencyMetadata {
+  code: string;
+  symbol: string;
+  name: string;
+  decimals: 0 | 2;
+  /** Minimum charge amount in minor units (Stripe baseline) */
+  minAmountMinor: number;
+}
+
+export const CURRENCY_REGISTRY: Readonly<Record<string, CurrencyMetadata>> = Object.freeze({
+  USD: { code: 'USD', symbol: '$', name: 'US Dollar', decimals: 2, minAmountMinor: 50 },
+  EUR: { code: 'EUR', symbol: '€', name: 'Euro', decimals: 2, minAmountMinor: 50 },
+  GBP: { code: 'GBP', symbol: '£', name: 'British Pound', decimals: 2, minAmountMinor: 30 },
+  CAD: { code: 'CAD', symbol: 'CA$', name: 'Canadian Dollar', decimals: 2, minAmountMinor: 50 },
+  AUD: { code: 'AUD', symbol: 'A$', name: 'Australian Dollar', decimals: 2, minAmountMinor: 50 },
+  INR: { code: 'INR', symbol: '₹', name: 'Indian Rupee', decimals: 2, minAmountMinor: 5000 },
+  SGD: { code: 'SGD', symbol: 'S$', name: 'Singapore Dollar', decimals: 2, minAmountMinor: 50 },
+  NZD: { code: 'NZD', symbol: 'NZ$', name: 'New Zealand Dollar', decimals: 2, minAmountMinor: 50 },
+  CHF: { code: 'CHF', symbol: 'CHF', name: 'Swiss Franc', decimals: 2, minAmountMinor: 50 },
+  SEK: { code: 'SEK', symbol: 'kr', name: 'Swedish Krona', decimals: 2, minAmountMinor: 300 },
+  NOK: { code: 'NOK', symbol: 'kr', name: 'Norwegian Krone', decimals: 2, minAmountMinor: 300 },
+  DKK: { code: 'DKK', symbol: 'kr', name: 'Danish Krone', decimals: 2, minAmountMinor: 250 },
+  MXN: { code: 'MXN', symbol: 'MX$', name: 'Mexican Peso', decimals: 2, minAmountMinor: 1000 },
+  BRL: { code: 'BRL', symbol: 'R$', name: 'Brazilian Real', decimals: 2, minAmountMinor: 50 },
+  JPY: { code: 'JPY', symbol: '¥', name: 'Japanese Yen', decimals: 0, minAmountMinor: 50 },
+  KRW: { code: 'KRW', symbol: '₩', name: 'South Korean Won', decimals: 0, minAmountMinor: 500 },
+});
+
+export const SUPPORTED_CURRENCY_CODES = Object.keys(CURRENCY_REGISTRY) as ReadonlyArray<string>;
+
+export function getCurrencyMetadata(code: string): CurrencyMetadata {
+  const normalized = code.trim().toUpperCase();
+  const meta = CURRENCY_REGISTRY[normalized];
+  if (!meta) {
+    throw new Error(`Unsupported currency: ${code}`);
+  }
+  return meta;
+}
+
+export function getCurrencyExponent(code: string): 0 | 2 {
+  return getCurrencyMetadata(code).decimals;
+}
+
+export function getSupportedCurrencies(): CurrencyMetadata[] {
+  return SUPPORTED_CURRENCY_CODES.map((code) => CURRENCY_REGISTRY[code]!);
+}
+
+/**
+ * Safely convert a BigInt minor-unit amount to a JS number for Stripe API calls.
+ */
+export function toStripeAmount(amountMinor: bigint): number {
+  if (amountMinor < 0n) {
+    throw new Error('Stripe amount cannot be negative');
+  }
+  if (amountMinor > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error('Stripe amount exceeds MAX_SAFE_INTEGER');
+  }
+  return Number(amountMinor);
+}
+
+export function fromStripeAmount(amount: number): bigint {
+  if (!Number.isSafeInteger(amount) || amount < 0) {
+    throw new Error(`Invalid Stripe amount: ${amount}`);
+  }
+  return BigInt(amount);
+}
+
+export function formatMinorAmount(amountMinor: bigint, currencyCode: string, locale = 'en-US'): string {
+  const meta = getCurrencyMetadata(currencyCode);
+  const divisor = meta.decimals === 0 ? 1 : 100;
+  const major = Number(amountMinor) / divisor;
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: meta.code,
+    minimumFractionDigits: meta.decimals,
+    maximumFractionDigits: meta.decimals,
+  }).format(major);
+}
+
 export class Currency extends ValueObject<string> {
   private static readonly schema = z.string().length(3).toUpperCase();
 
-  private static readonly SUPPORTED = ['USD', 'EUR', 'GBP'] as const;
+  private static readonly SUPPORTED = SUPPORTED_CURRENCY_CODES;
 
   constructor(value: string) {
     const parsed = Currency.schema.parse(value);
-    if (!Currency.SUPPORTED.includes(parsed as (typeof Currency.SUPPORTED)[number])) {
+    if (!Currency.isSupported(parsed)) {
       throw new Error(`Unsupported currency: ${parsed}`);
     }
     super(parsed);
   }
 
   static isSupported(currency: string): boolean {
-    return Currency.SUPPORTED.includes(currency as (typeof Currency.SUPPORTED)[number]);
+    if (typeof currency !== 'string') return false;
+    return Object.prototype.hasOwnProperty.call(CURRENCY_REGISTRY, currency.trim().toUpperCase());
+  }
+
+  get decimals(): 0 | 2 {
+    return CURRENCY_REGISTRY[this.value]!.decimals;
+  }
+
+  get symbol(): string {
+    return CURRENCY_REGISTRY[this.value]!.symbol;
+  }
+
+  get metadata(): CurrencyMetadata {
+    return CURRENCY_REGISTRY[this.value]!;
   }
 }
 

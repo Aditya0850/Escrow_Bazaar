@@ -1,4 +1,5 @@
 import { prisma } from '../../shared/infrastructure/database';
+import { executeManualPayout } from '../payments/payouts';
 import { TRPCError } from '@trpc/server';
 import { UserRole, Prisma } from '@prisma/client';
 
@@ -294,7 +295,7 @@ export class AdminService {
    * Get fee rules
    */
   async getFeeRules() {
-    return prisma.feeRule.findMany({ orderBy: { createdAt: 'desc' } });
+    return prisma.feeRule.findMany({ orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }] });
   }
 
   /**
@@ -303,14 +304,35 @@ export class AdminService {
   async createFeeRule(data: {
     name: string;
     type: 'PERCENTAGE' | 'FIXED';
-    value: number;
-    currency: string;
+    percentageBps?: number;
+    fixedCents?: number;
+    currency?: string;
+    minFeeCents?: number;
+    maxFeeCents?: number;
     minAmountCents?: number;
     maxAmountCents?: number;
-    appliesTo: string[]; // deal types, categories, etc.
+    appliesTo: string[];
     priority: number;
+    effectiveFrom?: Date;
+    effectiveTo?: Date;
   }) {
-    return prisma.feeRule.create({ data });
+    return prisma.feeRule.create({
+      data: {
+        name: data.name,
+        type: data.type,
+        percentageBps: data.percentageBps ?? null,
+        fixedCents: data.fixedCents !== undefined ? BigInt(data.fixedCents) : null,
+        currency: data.currency ? data.currency.trim().toUpperCase() : null,
+        minFeeCents: data.minFeeCents !== undefined ? BigInt(data.minFeeCents) : null,
+        maxFeeCents: data.maxFeeCents !== undefined ? BigInt(data.maxFeeCents) : null,
+        minAmountCents: data.minAmountCents !== undefined ? BigInt(data.minAmountCents) : null,
+        maxAmountCents: data.maxAmountCents !== undefined ? BigInt(data.maxAmountCents) : null,
+        appliesTo: data.appliesTo,
+        priority: data.priority,
+        effectiveFrom: data.effectiveFrom ?? new Date(),
+        effectiveTo: data.effectiveTo ?? null,
+      },
+    });
   }
 
   /**
@@ -319,15 +341,30 @@ export class AdminService {
   async updateFeeRule(id: string, data: Partial<{
     name: string;
     type: 'PERCENTAGE' | 'FIXED';
-    value: number;
-    currency: string;
-    minAmountCents: number;
-    maxAmountCents: number;
+    percentageBps: number | null;
+    fixedCents: number | null;
+    currency: string | null;
+    minFeeCents: number | null;
+    maxFeeCents: number | null;
+    minAmountCents: number | null;
+    maxAmountCents: number | null;
     appliesTo: string[];
     priority: number;
     isActive: boolean;
+    effectiveFrom: Date;
+    effectiveTo: Date | null;
   }>) {
-    return prisma.feeRule.update({ where: { id }, data });
+    const updateData: Record<string, unknown> = { ...data };
+    for (const key of ['fixedCents', 'minFeeCents', 'maxFeeCents', 'minAmountCents', 'maxAmountCents'] as const) {
+      if (key in data) {
+        const val = data[key];
+        updateData[key] = val === null || val === undefined ? null : BigInt(val);
+      }
+    }
+    if ('currency' in data) {
+      updateData.currency = data.currency ? data.currency.trim().toUpperCase() : null;
+    }
+    return prisma.feeRule.update({ where: { id }, data: updateData });
   }
 
   /**
@@ -341,27 +378,28 @@ export class AdminService {
    * Get payout schedule
    */
   async getPayoutSchedule() {
-    return prisma.payoutSchedule.findMany({
-      include: { stripeAccount: { include: { user: { select: { id: true, email: true, displayName: true } } } } },
-      orderBy: { scheduledAt: 'asc' },
+    return prisma.payout.findMany({
+      where: { state: { in: ['PENDING', 'SCHEDULED', 'PROCESSING', 'FROZEN', 'FAILED'] } },
+      include: {
+        seller: {
+          select: {
+            id: true,
+            email: true,
+            displayName: true,
+            stripeAccount: { select: { stripeAccountId: true, status: true, payoutsEnabled: true } },
+          },
+        },
+        deal: { select: { id: true, state: true } },
+      },
+      orderBy: { scheduledFor: 'asc' },
     });
   }
 
   /**
-   * Trigger manual payout
+   * Trigger manual payout (executes real Stripe Connect payout & writes AuditLog)
    */
-  async triggerPayout(stripeAccountId: string, adminId: string) {
-    // Would integrate with Stripe Connect payouts
-    await prisma.adminAction.create({
-      data: {
-        adminId,
-        action: 'MANUAL_PAYOUT',
-        targetId: stripeAccountId,
-        targetType: 'STRIPE_ACCOUNT',
-        reason: 'Manual payout triggered by admin',
-      },
-    });
-    return { success: true };
+  async triggerPayout(targetId: string, adminId: string) {
+    return executeManualPayout(targetId, adminId);
   }
 }
 
