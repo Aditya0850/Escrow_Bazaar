@@ -357,15 +357,15 @@ export function BuyerShell({ children }: { children: ReactNode }) {
             <span className="bp-badge rotate-1">Client Flight</span>
           </a>
 
-          <div className="hidden items-center gap-7 text-[15px] font-semibold md:flex">
-            <a href={withBase("/client/dashboard")} className="hover:underline underline-offset-4">
+          <div className="hidden items-center gap-5 text-[15px] font-semibold md:flex lg:gap-7">
+            <a href={withBase("/client/dashboard")} className="whitespace-nowrap hover:underline underline-offset-4">
               Buyer Dashboard
             </a>
-            <a href={withBase("/client/marketplace")} className="hover:underline underline-offset-4">
+            <a href={withBase("/client/marketplace")} className="whitespace-nowrap hover:underline underline-offset-4">
               Marketplace
             </a>
-            <a href={withBase("/escrow")} className="inline-flex items-center gap-1 text-(--bp-sec) hover:text-(--bp-ink)">
-              Seller / Escrow Portal <ArrowUpRight className="h-4 w-4" />
+            <a href={withBase("/escrow")} className="inline-flex items-center gap-1 whitespace-nowrap text-(--bp-sec) hover:text-(--bp-ink)">
+              Seller / Escrow Portal <ArrowUpRight className="h-4 w-4 shrink-0" />
             </a>
           </div>
 

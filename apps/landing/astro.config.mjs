@@ -15,8 +15,16 @@ export default defineConfig({
     plugins: [tailwindcss()],
     server: {
       proxy: {
+        "/api/otp": {
+          target: `http://localhost:${process.env.OTP_PORT || 3001}`,
+          changeOrigin: true,
+        },
+        "/api/health": {
+          target: `http://localhost:${process.env.OTP_PORT || 3001}`,
+          changeOrigin: true,
+        },
         "/api": {
-          target: "http://localhost:3000",
+          target: `http://localhost:${process.env.API_PORT || 3000}`,
           changeOrigin: true,
         },
       },

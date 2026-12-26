@@ -230,7 +230,7 @@ export function InvoiceDemo() {
                     <div className="mt-3 flex items-end justify-between gap-3 border-t-2 border-dashed border-(--ink)/25 pt-3">
                       <p className="text-sm font-semibold opacity-75">{client.item}</p>
                       <p className="kt-display shrink-0 text-[clamp(1.7rem,3.4vw,2.4rem)] leading-none">
-                        {formatMoney(client.amount, client.code, client.code === "JPY" ? 0 : 2)}
+                        {formatMoney(client.amount, client.code, (client.code as string) === "INR" ? 0 : 2)}
                       </p>
                     </div>
                   </div>

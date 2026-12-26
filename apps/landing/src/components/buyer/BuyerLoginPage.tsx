@@ -19,7 +19,7 @@ export default function BuyerLoginPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [stayLoggedIn, setStayLoggedIn] = useState(true);
+  const [stayLoggedIn, setStayLoggedIn] = useState(false);
   const [acceptPolicy, setAcceptPolicy] = useState(true);
 
   const [otpStep, setOtpStep] = useState(false);

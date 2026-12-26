@@ -27,7 +27,7 @@ function LoginPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [mfaMethod, setMfaMethod] = useState<"totp" | "passkey">("totp");
-  const [stayLoggedIn, setStayLoggedIn] = useState(true);
+  const [stayLoggedIn, setStayLoggedIn] = useState(false);
   const [acceptPolicy, setAcceptPolicy] = useState(true);
 
   // Gmail OTP verification step
